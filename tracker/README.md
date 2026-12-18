@@ -49,6 +49,23 @@ Speaker event: evals talk @diego due jan 21 | project: Speaker Series | checklis
 Draft newsletter @jackie due fri | notes: Include the application link
 ```
 
+### Adding tasks with Claude
+
+You can ask Claude to add or change tasks, for example "add the Winter posting calendar as marketing tasks", "make Kailee the owner of the Jan 27 research post", or "add a check-in on the RSO fair post saying the date is still TBD". It works from any Claude that has **Google Drive** connected under the same UChicago account (claude.ai, the Claude apps, or Claude Code). No API keys are involved.
+
+How it works:
+1. Claude writes a small request file (`something.request.json`) into a private **Claude inbox** folder in Drive.
+2. Every minute the tracker picks it up. Google records who created the file, so the changes are made **as that person, with their permissions**, and show up in the activity log like any other edit. Only people on the roster can do anything.
+3. The tracker writes `something.result.json` back, with task links or the reason something was refused. It also keeps `tracker-snapshot.json` in the folder up to date: teams, people, projects, checklists and open tasks, plus the request format. Claude reads the snapshot to use the right names and to skip duplicates.
+
+Requests don't send Slack notifications unless they say `"notify": true`.
+
+**Turning it on (once, about 2 minutes):** in the Apps Script editor, pick **`setupClaudeBridge`** in the function menu and click **Run**. It creates the folder, the first snapshot, and the 1-minute trigger, and the log shows the folder link. **Settings → Integrations → Claude** shows whether it's on.
+
+**Letting others use it:** the folder is private to you. Share it as **Editor** with anyone whose Claude should be able to make changes. They can still only do what the tracker already lets them do. If you'd like to stop someone, unshare the folder.
+
+Supported request actions: `createTask` (with owner, collaborators, dates, priority, status, project, checklist, notes, steps and links), `updateTask`, `addSteps`, `completeStep`, `comment`, `checkin`, `requestHelp`, `addLink`, `createProject`, `createChecklist` and `deleteTask`. The exact format is in `Code.gs` and in the snapshot's `instructions`.
+
 ### Feedback button
 
 Every page has a **Feedback** button in the bottom-right corner, also under the task panel's ⋯ menu and in search (`/` → "feedback"). People pick *Something's broken*, *Idea*, *Confusing* or *I like this* and write a note. The report automatically includes the page they were on, the open task, their browser and screen size, and any errors the app hit recently, so bug reports are useful without anyone knowing how to write one. They can untick that box.
@@ -163,6 +180,7 @@ People are matched to Slack by email. If someone's Slack email differs, they can
 | `JOIN_MODE` | `open` | `open`: anyone in the domain can add themselves as a member. `closed`: only people on the roster. |
 | `SLACK_BOT_TOKEN` | – | turns on Slack DMs and channel posts |
 | `SLACK_WEBHOOK_URL` | – | alternative single-channel Slack |
+| `CLAUDE_FOLDER_ID` | set by `setupClaudeBridge` | the Drive folder Claude writes requests to |
 | `DIGEST_HOUR` | `8` | daily digest hour (Chicago time). Re-run `installTriggers` after changing it. |
 | `FEEDBACK_EMAIL` | the deploying account | who receives Feedback-button reports (comma-separated) |
 | `FEEDBACK_SLACK_CHANNEL` | – | post feedback to this channel instead of DMing `FEEDBACK_EMAIL` |
