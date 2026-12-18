@@ -43,6 +43,7 @@
           table([
             ['<b>Owner</b>', 'The one person accountable. Click <b>I’ll take it</b> on unowned tasks.'],
             ['<b>Collaborators</b>', 'People helping. The task shows up in their My work too.'],
+            ['<b>Completing</b>', '<b>Mark complete</b> asks for an optional note (“what got done?”), which is shared in the Slack done message. Ticking the circle in a list completes it in one click, and offers <b>Add a note</b>.'],
             ['<b>Status</b>', App.statusPill('todo') + ' ' + App.statusPill('doing') + ' ' + App.statusPill('blocked') + ' ' + App.statusPill('review') + ' ' + App.statusPill('done') + '<br><span class="muted">Marking a task Blocked alerts the team lead. In review alerts the lead and whoever requested it.</span>'],
             ['<b>Dates</b>', 'Due date is required in practice. Start date is optional and only places the task on the Timeline.'],
             ['<b>Health</b>', 'Set by the latest check-in: on track, at risk or off track.'],
@@ -103,7 +104,11 @@
           '<h4>Slack</h4><ul class="help-list"><li><b>DMs</b> when you’re assigned a task or step, @mentioned, nudged, asked for help, or someone resolves your help request.</li>' +
           '<li><b>Team channel posts</b> when a task is blocked, completed, or checked in as at risk or off track.</li>' +
           '<li><b>8am daily DM</b> listing your overdue and due-soon tasks, help requests waiting on you, and tasks that need a check-in (skipped if there’s nothing).</li>' +
-          '<li><b>Monday summary</b> for exec.</li></ul><p class="muted">Bulk imports and Claude requests don’t send Slack messages unless asked to, so setting things up doesn’t flood anyone.</p>';
+          '<li><b>“Done” posts</b> (with the completion note, if you add one) go to a shared wins channel, or to the team channel if none is set.</li>' +
+          '<li><b>Monday summary</b> for exec.</li></ul>' +
+          '<h4>Keeping it calm</h4><ul class="help-list"><li>DMs are bundled: several updates within a couple of minutes arrive as one message.</li><li>No DMs between 10pm and 8am; they wait for the morning.</li><li>Choose how much you get in your profile (Settings → Edit profile → Slack notifications): everything, important only, just the daily digest, or off.</li><li>Channel posts about the same task go in one thread.</li></ul>' +
+          '<h4>Turning Slack messages into tasks</h4><p>In channels the team has set to “watch” (e.g. #events, #marketing):</p><ul class="help-list"><li>React <b>📌</b> to any message, or start a message with <b>@Tracker</b>, and the bot drafts a task <b>in that message’s thread</b>.</li><li>If Claude is on, the bot also suggests a few likely to-dos a day on its own.</li><li>Answer its question in the thread (“Grace, by next Friday”) and the draft updates.</li><li>React <b>✅</b> on the draft to add it (it’s added as you, with a link back to the Slack thread), or <b>❌</b> to dismiss it.</li></ul>' +
+          '<p class="muted">Bulk imports and Claude requests don’t send Slack messages unless asked to, so setting things up doesn’t flood anyone.</p>';
       }
     },
     {
@@ -177,6 +182,7 @@
           '<li><b>Roster:</b> Settings → People → <b>Import roster</b> (one line per person: <code>Name, email, role, teams, title</code>) or <b>Add person</b>. Only exec can make someone a lead or exec.</li>' +
           '<li><b>Teams:</b> Settings → Teams → Edit to set each team’s description, <b>Slack channel ID</b> and <b>Drive folder</b>.</li>' +
           '<li><b>Slack:</b> one-time setup in the Apps Script project (a bot token in Script properties), then channel IDs per team. Settings → Integrations → <b>Send a test message</b> checks it.</li>' +
+          '<li><b>Slack to-dos:</b> in Settings → Teams → Edit, turn on <b>Watch this channel</b> and <code>/invite @Tracker</code> in that channel. Add <code>ANTHROPIC_API_KEY</code> in Script properties for Claude suggestions. Set a shared “done” channel under Settings → Integrations.</li>' +
           '<li><b>Claude:</b> run <code>setupClaudeBridge</code> once in the Apps Script editor, then share the Claude inbox folder with people who should be able to use it.</li>' +
           '<li><b>Feedback:</b> reports from the Feedback button appear in Settings → Feedback and are emailed to the maintainers.</li>' +
           '<li><b>Data:</b> everything is stored in the “AI Safety Tracker data” Google Sheet; Settings → Export downloads a full copy.</li>' +
