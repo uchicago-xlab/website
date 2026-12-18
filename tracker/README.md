@@ -17,6 +17,7 @@ It has no build step and no server to pay for. The browser app is plain HTML/CSS
 | **Team pages** | Overview (about, projects with progress, people and their load, team docs, checklists), plus **List**, **Board** (drag between statuses) and **Timeline** (drag bars to reschedule; drag the right edge to change the due date). |
 | **Task panel** | Owner, collaborators, status, dates, team, project, priority and health. Also: notes (markdown), **steps** (each with an assignee and due date; drag to reorder), **docs & links** (one-click new Google Doc/Sheet/Slides/Form/folder), **help requests**, **check-ins**, and comments with @mentions. |
 | **Docs & checklists** | Shared docs pinned per team ("where's the budget sheet?"), every file attached to any task, and reusable **checklists** (speaker event, marketing campaign, fellowship cohort launch, research kickoff, onboarding, quarter retro). Step due dates are counted back from the task's due date. |
+| **Help & guide** | A searchable in-app guide (sidebar → Help & guide). The **?** button on every page opens the section about that page. New people get a short **Getting started** checklist on My work, and the welcome dialog offers a 5-minute tour. Exec and leads can **Copy invite message** in Settings → People. |
 | **People** | Roster by team, with each person's open and overdue tasks. Exec and leads can add people or paste in a whole roster. |
 
 ### The accountability loop
@@ -148,10 +149,39 @@ You need a UChicago Google account. Ideally use a **shared group account** (for 
 
 ### Connect Slack
 
-1. Go to <https://api.slack.com/apps> → *Create New App → From scratch* and pick your workspace. (Your workspace admin may need to approve it.)
-2. Under *OAuth & Permissions → Bot Token Scopes*, add `chat:write`, `chat:write.public`, `users:read`, `users:read.email` and `im:write`. Then *Install to Workspace* and copy the **Bot User OAuth Token** (`xoxb-…`).
+1. Go to <https://api.slack.com/apps> → *Create New App → From a manifest*, pick your workspace, choose the **YAML** tab and paste the manifest below. (Your workspace admin may need to approve the app.)
+2. *Install App → Install to Workspace* and copy the **Bot User OAuth Token** (`xoxb-…`).
+
+```yaml
+display_information:
+  name: AI Safety Tracker
+  description: Task reminders, help requests and digests from the team tracker
+  background_color: "#800000"
+features:
+  bot_user:
+    display_name: Tracker
+    always_online: false
+  app_home:
+    home_tab_enabled: false
+    messages_tab_enabled: true
+    messages_tab_read_only_enabled: true
+oauth_config:
+  scopes:
+    bot:
+      - chat:write
+      - chat:write.public
+      - users:read
+      - users:read.email
+      - im:write
+settings:
+  org_deploy_enabled: false
+  socket_mode_enabled: false
+  token_rotation_enabled: false
+```
+
+The app is called "AI Safety Tracker", but the bot's **display name** is "Tracker". That's the name Slack's `/invite` searches.
 3. In Apps Script, go to *Project Settings → Script properties → Add*: `SLACK_BOT_TOKEN` = the token.
-4. In the tracker, open *Settings → Teams → Edit* and paste each team's **Slack channel ID**. (In Slack: open the channel → click its name → the ID is at the bottom of *About*.) Private channels need `/invite @your-app`.
+4. In the tracker, open *Settings → Teams → Edit* and paste each team's **Slack channel ID**. (In Slack: open the channel → click its name → the ID is at the bottom of *About*.) Private channels also need the bot invited: type `/invite @` followed by the bot's **display name** (`/invite @Tracker` with the manifest below), or click the channel name → **Integrations** → **Add an App**. Public channels need no invite.
 5. Click *Settings → Integrations → Send a test message*.
 
 What gets sent:

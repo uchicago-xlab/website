@@ -701,7 +701,7 @@
     var t = tid ? C.team(st(), tid) : null;
     var body = '<div class="stack"><div class="grid-2"><div><label class="field-label" for="tm-name">Team name</label><input id="tm-name" class="input" value="' + esc(t ? t.name : '') + '"></div><div><label class="field-label" for="tm-color">Color</label><input id="tm-color" type="color" class="input" style="height:38px;padding:3px" value="' + esc(t ? t.color : '#64748b') + '"></div></div>' +
       '<div><label class="field-label" for="tm-desc">What this team does</label><textarea id="tm-desc" class="textarea">' + esc(t ? t.description || '' : '') + '</textarea></div>' +
-      '<div class="grid-2"><div><label class="field-label" for="tm-slack">Slack channel ID</label><input id="tm-slack" class="input" placeholder="C0123ABCD" value="' + esc(t ? t.slackChannel || '' : '') + '"><div class="hint" style="margin-top:3px">In Slack: open the channel → name → bottom of the About tab. Invite the tracker bot to the channel.</div></div>' +
+      '<div class="grid-2"><div><label class="field-label" for="tm-slack">Slack channel ID</label><input id="tm-slack" class="input" placeholder="C0123ABCD" value="' + esc(t ? t.slackChannel || '' : '') + '"><div class="hint" style="margin-top:3px">In Slack: open the channel → name → bottom of the About tab. For a private channel, also type <code>/invite @Tracker</code> there (or channel name → Integrations → Add an App).</div></div>' +
       '<div><label class="field-label" for="tm-drive">Team Drive folder link</label><input id="tm-drive" class="input" placeholder="https://drive.google.com/drive/folders/…" value="' + esc(t ? t.driveFolderUrl || '' : '') + '"><div class="hint" style="margin-top:3px">New task folders for this team are created inside it.</div></div></div></div>';
     App.modal({
       title: t ? 'Edit ' + t.name : 'Add team', body: body,
@@ -832,7 +832,8 @@
       '<div class="hint" style="margin-top:6px">Shortcuts: <kbd>N</kbd> new task · <kbd>/</kbd> or <kbd>⌘K</kbd> search · <kbd>?</kbd> all shortcuts</div>';
     App.modal({
       title: 'Welcome to the AI Safety team tracker 👋', body: body,
-      foot: '<button type="button" class="btn primary" data-close>Let’s go</button>',
+      foot: '<button type="button" class="btn" id="wl-tour">' + icon('help', 14) + 'Take the 5-minute tour</button><span class="spacer"></span><button type="button" class="btn primary" data-close>Let’s go</button>',
+      onMount: function (el, api) { el.querySelector('#wl-tour').onclick = function () { api.close(); App.go('#/help'); }; },
       onClose: function () { App.prefs.set('welcomed', '1'); }
     });
   };
@@ -850,7 +851,7 @@
         el.querySelector('.modal-body').style.padding = '0';
         var input = el.querySelector('#pal-q'), list = el.querySelector('#pal-list');
         var hl = 0, results = [];
-        var pages = [['My work', '#/home', 'home'], ['Inbox', '#/inbox', 'inbox'], ['Dashboard', '#/dashboard', 'chart'], ['All tasks', '#/all', 'list'], ['Docs & checklists', '#/docs', 'docs'], ['People', '#/people', 'people'], ['Settings', '#/settings', 'settings']];
+        var pages = [['My work', '#/home', 'home'], ['Inbox', '#/inbox', 'inbox'], ['Dashboard', '#/dashboard', 'chart'], ['All tasks', '#/all', 'list'], ['Docs & checklists', '#/docs', 'docs'], ['People', '#/people', 'people'], ['Settings', '#/settings', 'settings'], ['Help & guide', '#/help', 'help']];
         function draw() {
           var q = input.value.trim().toLowerCase();
           results = [];
