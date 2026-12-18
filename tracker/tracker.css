@@ -472,3 +472,34 @@ button.stat:hover { border-color: #cfd2d8; }
 .imp-table tr.imp-err td { background: #fef2f2; }
 .imp-msg { font-size: 12px; color: #b45309; margin-top: 3px; }
 .imp-msg.err { color: var(--bad); font-weight: 600; }
+
+/* ---------- help ---------- */
+.help-layout { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 22px; align-items: start; }
+.help-toc { position: sticky; top: 0; display: flex; flex-direction: column; gap: 1px; }
+.help-toc-link { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 7px; color: var(--ink-2); font-size: 13.5px; }
+.help-toc-link:hover { background: var(--line-2); text-decoration: none; }
+.help-toc-link.on { background: var(--maroon-soft); color: var(--maroon); font-weight: 600; }
+.help-body { display: grid; gap: 16px; }
+.help-sec { padding: 18px 22px; line-height: 1.6; font-size: 14px; scroll-margin-top: 12px; }
+.help-sec h2 { margin: 0 0 10px; font-size: 17px; display: flex; align-items: center; gap: 8px; }
+.help-sec h4 { margin: 14px 0 4px; font-size: 14px; }
+.help-sec p { margin: 6px 0; }
+.help-sec code { background: var(--line-2); padding: 1px 5px; border-radius: 4px; font-size: 12.5px; }
+.help-list { margin: 6px 0; padding-left: 20px; }
+.help-list li { margin: 4px 0; }
+.help-table td { vertical-align: top; font-size: 13.5px; }
+.help-table td:first-child { white-space: nowrap; }
+.help-qa { border-top: 1px solid var(--line-2); padding: 8px 0; }
+.help-qa:first-of-type { border-top: 0; }
+.help-qa summary { cursor: pointer; font-weight: 600; }
+.help-qa p { color: var(--ink-2); margin: 6px 0 2px; }
+.gs-card .gs-step { display: flex; gap: 10px; align-items: center; padding: 5px 0; font-size: 13.5px; }
+.gs-card .gs-step.done span:last-child { color: var(--ink-3); text-decoration: line-through; }
+.gs-card .gs-step code { background: var(--line-2); padding: 0 4px; border-radius: 4px; font-size: 12px; }
+@media (max-width: 860px) {
+  .help-layout { grid-template-columns: 1fr; }
+  .help-toc { position: static; flex-direction: row; flex-wrap: wrap; gap: 4px; }
+  .help-toc .input, .help-toc .hint { width: 100%; }
+  .help-toc-link { border: 1px solid var(--line); }
+  .help-table td:first-child { white-space: normal; }
+}

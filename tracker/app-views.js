@@ -41,6 +41,7 @@
       }
     });
     html += '<div class="sidebar-foot">';
+    html += item('help', 'help', 'Help & guide', '', r.path === 'help');
     html += item('settings', 'settings', 'Settings', '', r.path === 'settings');
     html += '<button type="button" class="me-card" data-act="meMenu">' + App.avatar(m.id) + '<div style="min-width:0"><div class="me-name">' + esc(m.name) + '</div><div class="me-role">' + esc(m.title || App.roleLabel(m.role)) + (App.S.mode === 'demo' ? ' · switch user ▾' : '') + '</div></div></button>';
     if (App.S.mode === 'demo') {
@@ -159,6 +160,7 @@
     var defaults = { owner: m.id, team: App.myTeam() };
     html += groupedList(mine, 'due', 'home', defaults, { emptyTitle: 'No tasks assigned to you.', emptyText: 'Add your own above, or browse your team’s tasks in the sidebar and take one that has no owner.' });
     html += '</div><div class="stack">';
+    html += App.gettingStartedCard();
     html += attentionCard();
     if (m.role !== 'member') html += leaderCard();
     html += '<div class="tip"><b>How we use this:</b><br>① Every task has <b>one owner</b> and a due date.<br>② Post a <b>check-in</b> on your tasks every week (on track / at risk / off track).<br>③ Stuck? Hit <b>Ask for help</b> in the task. It pings that person on Slack, so nobody has to chase.<br>④ Put docs, links and notes <b>in the task</b>, not in DMs.</div>';
@@ -701,7 +703,7 @@
 
     // people
     var samples = C.activePeople(st()).filter(function (p) { return p.sample; });
-    html += '<div class="section-title" style="margin-top:22px">People &amp; roles' + (canPeople ? '<span style="flex:1"></span><button type="button" class="btn sm" data-act="importRoster">' + icon('upload', 12) + 'Import roster</button><button type="button" class="btn sm primary" data-act="editPerson">' + icon('plus', 12) + 'Add person</button>' : '') + '</div>';
+    html += '<div class="section-title" style="margin-top:22px">People &amp; roles' + (canPeople ? '<span style="flex:1"></span><button type="button" class="btn sm" data-act="copyInvite">' + icon('send', 12) + 'Copy invite message</button><button type="button" class="btn sm" data-act="importRoster">' + icon('upload', 12) + 'Import roster</button><button type="button" class="btn sm primary" data-act="editPerson">' + icon('plus', 12) + 'Add person</button>' : '') + '</div>';
     if (samples.length && isExec) html += '<div class="banner warn">' + icon('flag', 15) + '<span>The roster still has <b>' + samples.length + ' sample people</b>. Import your real leadership list (from uchicagoaisafety.com/leadership) and remove the samples.</span><span class="spacer"></span><button type="button" class="btn sm" data-act="removeSamples">Remove samples</button></div>';
     html += '<div class="hint" style="margin:-4px 0 8px"><b>Exec</b> can edit everything. <b>Team leads</b> manage their team’s tasks, projects and members. <b>Members</b> edit their own team’s tasks. Everyone can see everything, comment and ask for help.</div>';
     html += '<div class="card" style="overflow-x:auto"><table class="table"><thead><tr><th>Name</th><th>Role</th><th>Teams</th><th>Email</th><th>Slack ID</th><th></th></tr></thead><tbody>' + C.activePeople(st()).slice().sort(function (a, b) { var r = { exec: 0, lead: 1, member: 2 }; return r[a.role] - r[b.role] || a.name.localeCompare(b.name); }).map(function (p) {

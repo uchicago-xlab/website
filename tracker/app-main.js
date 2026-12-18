@@ -244,6 +244,7 @@
       case 'people': return V.people();
       case 'docs': return V.docs();
       case 'settings': return V.settings();
+      case 'help': return V.help();
       default: S.route.path = 'home'; return V.home();
     }
   }
@@ -287,6 +288,7 @@
       els.topbar.innerHTML = '<button type="button" class="menu-btn" data-act="toggleNav" aria-label="Menu">' + icon('menu', 20) + '</button>' +
         '<h1>' + page.title + '</h1>' + (page.sub ? '<span class="sub" title="' + esc(page.sub) + '" style="max-width:46ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(page.sub) + '</span>' : '') +
         '<span class="spacer"></span>' + (page.actions || '') +
+        '<button type="button" class="icon-btn" data-act="pageHelp" title="How this page works" aria-label="Help for this page">' + icon('help', 18) + '</button>' +
         '<button type="button" class="search-btn" data-act="openPalette" aria-label="Search">' + icon('search', 15) + '<span class="lbl">Search ' + n + ' tasks…</span><kbd>/</kbd></button>' +
         '<button type="button" class="btn primary" data-act="newTask">' + icon('plus', 15) + '<span class="new-label">New task</span></button>';
       els.tabs.style.display = page.tabs ? '' : 'none';
@@ -307,6 +309,14 @@
       }
       restoreScroll(scroll);
       restoreFocus(focus);
+      if (r.path === 'settings' || r.path === 'help') App.prefs.set('seen:' + r.path, '1');
+      if (r.path === 'team') App.prefs.set('seen:team', '1');
+      if (r.path === 'help' && r.query.s && S.ui.helpScrolledTo !== r.query.s) {
+        S.ui.helpScrolledTo = r.query.s;
+        var sec = document.getElementById('help-' + r.query.s);
+        if (sec) sec.scrollIntoView({ block: 'start' });
+      }
+      if (r.path !== 'help') S.ui.helpScrolledTo = null;
       var unread = V.inboxItems().filter(function (i) { return i.unread; }).length;
       document.title = (unread ? '(' + unread + ') ' : '') + (t ? t.title + ' · ' : '') + 'AI Safety Tracker';
       if (r.path === 'inbox') markInboxSoon();

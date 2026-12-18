@@ -832,7 +832,8 @@
       '<div class="hint" style="margin-top:6px">Shortcuts: <kbd>N</kbd> new task · <kbd>/</kbd> or <kbd>⌘K</kbd> search · <kbd>?</kbd> all shortcuts</div>';
     App.modal({
       title: 'Welcome to the AI Safety team tracker 👋', body: body,
-      foot: '<button type="button" class="btn primary" data-close>Let’s go</button>',
+      foot: '<button type="button" class="btn" id="wl-tour">' + icon('help', 14) + 'Take the 5-minute tour</button><span class="spacer"></span><button type="button" class="btn primary" data-close>Let’s go</button>',
+      onMount: function (el, api) { el.querySelector('#wl-tour').onclick = function () { api.close(); App.go('#/help'); }; },
       onClose: function () { App.prefs.set('welcomed', '1'); }
     });
   };
@@ -850,7 +851,7 @@
         el.querySelector('.modal-body').style.padding = '0';
         var input = el.querySelector('#pal-q'), list = el.querySelector('#pal-list');
         var hl = 0, results = [];
-        var pages = [['My work', '#/home', 'home'], ['Inbox', '#/inbox', 'inbox'], ['Dashboard', '#/dashboard', 'chart'], ['All tasks', '#/all', 'list'], ['Docs & checklists', '#/docs', 'docs'], ['People', '#/people', 'people'], ['Settings', '#/settings', 'settings']];
+        var pages = [['My work', '#/home', 'home'], ['Inbox', '#/inbox', 'inbox'], ['Dashboard', '#/dashboard', 'chart'], ['All tasks', '#/all', 'list'], ['Docs & checklists', '#/docs', 'docs'], ['People', '#/people', 'people'], ['Settings', '#/settings', 'settings'], ['Help & guide', '#/help', 'help']];
         function draw() {
           var q = input.value.trim().toLowerCase();
           results = [];

@@ -17,6 +17,7 @@ It has no build step and no server to pay for. The browser app is plain HTML/CSS
 | **Team pages** | Overview (about, projects with progress, people and their load, team docs, checklists), plus **List**, **Board** (drag between statuses) and **Timeline** (drag bars to reschedule; drag the right edge to change the due date). |
 | **Task panel** | Owner, collaborators, status, dates, team, project, priority and health. Also: notes (markdown), **steps** (each with an assignee and due date; drag to reorder), **docs & links** (one-click new Google Doc/Sheet/Slides/Form/folder), **help requests**, **check-ins**, and comments with @mentions. |
 | **Docs & checklists** | Shared docs pinned per team ("where's the budget sheet?"), every file attached to any task, and reusable **checklists** (speaker event, marketing campaign, fellowship cohort launch, research kickoff, onboarding, quarter retro). Step due dates are counted back from the task's due date. |
+| **Help & guide** | A searchable in-app guide (sidebar → Help & guide). The **?** button on every page opens the section about that page. New people get a short **Getting started** checklist on My work, and the welcome dialog offers a 5-minute tour. Exec and leads can **Copy invite message** in Settings → People. |
 | **People** | Roster by team, with each person's open and overdue tasks. Exec and leads can add people or paste in a whole roster. |
 
 ### The accountability loop
