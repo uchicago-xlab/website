@@ -675,8 +675,9 @@
     var watching = liveTeams().filter(function (t) { return t.slackWatch && t.slackChannel; }).map(function (t) { return t.name; });
     return '<div class="slack-settings">' +
       '<div class="hint"><b>Watching for to-dos:</b> ' + (watching.length ? esc(watching.join(', ')) : 'no channels yet (Teams → Edit → “Watch this channel”)') + '</div>' +
-      '<div class="hint"><b>Claude suggestions:</b> ' + (si.claude ? 'on. Up to ' + 5 + ' suggestions per channel per day, plus anything someone marks with 📌 or @Tracker.' : 'off. 📌 and @Tracker still work; add <code>ANTHROPIC_API_KEY</code> in Apps Script to let Claude spot to-dos and read replies.') + '</div>' +
-      '<div class="hint"><b>Quiet hours:</b> no DMs ' + esc(si.quietHours || '22-8') + ' (Chicago time).</div>' +
+      '<div class="hint"><b>Adding tasks from Slack:</b> mention <b>@Tracker</b> in a message or its thread, or react <b>📥</b> to a message.</div>' +
+      '<div class="hint"><b>Claude:</b> ' + (si.claude ? 'on. It writes the task draft and reads answers in the thread.' : 'off. The message text becomes the draft title; add <code>ANTHROPIC_API_KEY</code> in Apps Script to let Claude write drafts and read replies.') + '</div>' +
+      (si.quietHours ? '<div class="hint"><b>Quiet hours:</b> no DMs ' + esc(si.quietHours) + ' (Chicago time).</div>' : '') +
       (isExec ? '<div class="row" style="gap:6px;margin:8px 0 4px"><label class="field-label" for="wins-ch" style="margin:0;white-space:nowrap">“Done” posts channel</label><input id="wins-ch" class="input" style="max-width:170px;padding:5px 8px;font-size:13px" placeholder="C0123ABCD" value="' + esc(si.wins || '') + '"><button type="button" class="btn sm" data-act="saveWins">Save</button></div><div class="hint" style="margin-bottom:8px">A shared #wins channel for “✅ … finished …” posts. Leave empty to post them in each team’s channel.</div>' : (si.wins ? '<div class="hint"><b>Done posts</b> go to the shared wins channel.</div>' : '')) +
       '</div>';
   }
