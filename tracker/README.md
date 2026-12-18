@@ -30,6 +30,42 @@ The design is built around four habits. They're shown to everyone on first visit
 
 Anyone can **nudge** an owner (once every 12 hours per task) to ask for an update, and every change is logged with who made it.
 
+### Bulk import
+
+On any team or project page, click **Import tasks** (or search `/` → "import") and paste a list. A preview shows exactly what will be created, flags anything it couldn't understand, and lets you untick rows before you import. **Undo** in the confirmation removes the whole batch.
+
+- **One task per line**, using the quick-add shortcuts: `Book Ida Noyes @grace #events !high due jan 8`.
+- **More details after ` | `:** `project: …` (created if it doesn't exist yet), `checklist: …` (its steps are added, dated from the due date), `start: …`, `status: …`, `notes: …`.
+- **Steps:** indent a line under a task, or start it with `-`. Steps take `@owner` and `due …` too.
+- **From a spreadsheet:** copy the cells *including a header row*. Recognized columns are Task, Owner, Due, Start, Priority, Status, Team, Project, Checklist, Notes and Steps (separate steps with `;`).
+- Owners can be written as a first name, full name, email, or the start of an email (`@jackie`).
+- Tasks whose title already exists on that team start unticked, so pasting the same list twice doesn't duplicate anything.
+- "Don't send Slack notifications" is ticked by default. Owners still see the tasks in their Inbox and My work, but nobody gets a burst of DMs.
+
+```
+Speaker event: evals talk @diego due jan 21 | project: Speaker Series | checklist: Speaker event
+    Confirm the room @hannah due jan 10
+    Order pizza due jan 20
+Draft newsletter @jackie due fri | notes: Include the application link
+```
+
+### Adding tasks with Claude
+
+You can ask Claude to add or change tasks, for example "add the Winter posting calendar as marketing tasks", "make Kailee the owner of the Jan 27 research post", or "add a check-in on the RSO fair post saying the date is still TBD". It works from any Claude that has **Google Drive** connected under the same UChicago account (claude.ai, the Claude apps, or Claude Code). No API keys are involved.
+
+How it works:
+1. Claude writes a small request file (`something.request.json`) into a private **Claude inbox** folder in Drive.
+2. Every minute the tracker picks it up. Google records who created the file, so the changes are made **as that person, with their permissions**, and show up in the activity log like any other edit. Only people on the roster can do anything.
+3. The tracker writes `something.result.json` back, with task links or the reason something was refused. It also keeps `tracker-snapshot.json` in the folder up to date: teams, people, projects, checklists and open tasks, plus the request format. Claude reads the snapshot to use the right names and to skip duplicates.
+
+Requests don't send Slack notifications unless they say `"notify": true`.
+
+**Turning it on (once, about 2 minutes):** in the Apps Script editor, pick **`setupClaudeBridge`** in the function menu and click **Run**. It creates the folder, the first snapshot, and the 1-minute trigger, and the log shows the folder link. **Settings → Integrations → Claude** shows whether it's on.
+
+**Letting others use it:** the folder is private to you. Share it as **Editor** with anyone whose Claude should be able to make changes. They can still only do what the tracker already lets them do. If you'd like to stop someone, unshare the folder.
+
+Supported request actions: `createTask` (with owner, collaborators, dates, priority, status, project, checklist, notes, steps and links), `updateTask`, `addSteps`, `completeStep`, `comment`, `checkin`, `requestHelp`, `addLink`, `createProject`, `createChecklist` and `deleteTask`. The exact format is in `Code.gs` and in the snapshot's `instructions`.
+
 ### Feedback button
 
 Every page has a **Feedback** button in the bottom-right corner, also under the task panel's ⋯ menu and in search (`/` → "feedback"). People pick *Something's broken*, *Idea*, *Confusing* or *I like this* and write a note. The report automatically includes the page they were on, the open task, their browser and screen size, and any errors the app hit recently, so bug reports are useful without anyone knowing how to write one. They can untick that box.
@@ -105,7 +141,7 @@ You need a UChicago Google account. Ideally use a **shared group account** (for 
    - installs the daily and weekly Slack triggers
 
    The links appear in the execution log.
-4. **Deploy.** *Deploy → New deployment → Web app*: **Execute as: Me**, **Who has access: Anyone within University of Chicago**. Copy the web app URL. That is the tracker.
+4. **Deploy.** *Deploy → New deployment → Web app*: **Execute as: Me**, **Who has access: Anyone within University of Chicago**. Copy the web app URL. That is the tracker. Then add it as a script property named **`APP_URL`** (*Project Settings → Script properties*). Otherwise Google may hand out the editor-only `/dev` link in Slack messages and "Copy link".
 5. **Load the roster.** Open the URL, go to *Settings → People → Import roster*, and paste one line per person: `Name, email, role, teams, title` (role is `exec`, `lead` or `member`; separate several teams with `;`). Tick "remove the sample people".
    > I couldn't reach uchicagoaisafety.com/leadership from the build environment, so the roster ships with **placeholder names**. Copy the real leadership list into the import box. Emails are what connect people to their Google sign-in and their Slack account.
 6. **Share the link.** Pin it in Slack and in each team channel's bookmarks. Anyone else at UChicago who opens it can add themselves as a member (set `JOIN_MODE` to `closed` to allow only people you've imported).
@@ -144,6 +180,8 @@ People are matched to Slack by email. If someone's Slack email differs, they can
 | `JOIN_MODE` | `open` | `open`: anyone in the domain can add themselves as a member. `closed`: only people on the roster. |
 | `SLACK_BOT_TOKEN` | – | turns on Slack DMs and channel posts |
 | `SLACK_WEBHOOK_URL` | – | alternative single-channel Slack |
+| `APP_URL` | – | the web app's `/exec` link. Set it so links in Slack, Claude results and "Copy link" work for everyone. |
+| `CLAUDE_FOLDER_ID` | set by `setupClaudeBridge` | the Drive folder Claude writes requests to |
 | `DIGEST_HOUR` | `8` | daily digest hour (Chicago time). Re-run `installTriggers` after changing it. |
 | `FEEDBACK_EMAIL` | the deploying account | who receives Feedback-button reports (comma-separated) |
 | `FEEDBACK_SLACK_CHANNEL` | – | post feedback to this channel instead of DMing `FEEDBACK_EMAIL` |
@@ -159,6 +197,7 @@ Source files are in `tracker/`:
 - `app-views.js`: pages
 - `app-panel.js`: task panel and dialogs
 - `app-feedback.js`: Feedback button, dialog and the exec feedback inbox
+- `app-import.js`: bulk task import
 - `app-main.js`: state, sync, routing, events
 - `tracker.css`
 

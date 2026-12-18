@@ -20,6 +20,9 @@
      SLACK_BOT_TOKEN    xoxb-... token of your Slack app (recommended: DMs + channels)
      SLACK_WEBHOOK_URL  alternative: one incoming webhook (everything goes to one channel)
      DIGEST_HOUR        hour (0-23, Chicago time) for the daily digest; default 8
+     APP_URL            the web app's /exec link (Deploy -> Manage deployments). Set it: Google
+                        often reports the editor-only /dev link, which breaks links for others.
+     CLAUDE_FOLDER_ID   created by setupClaudeBridge(): the Drive folder Claude writes requests to
      FEEDBACK_EMAIL     who gets Feedback-button submissions (comma-separated); setup()
                         sets it to the deploying account
      FEEDBACK_SLACK_CHANNEL  optional channel ID to post feedback to (bot token mode)
@@ -46,8 +49,7 @@ var MAX_CELL = 49000; // Google Sheets allows 50,000 characters per cell
 function doGet() {
   return HtmlService.createHtmlOutputFromFile('Index')
     .setTitle('AI Safety Tracker')
-    .addMetaTag('viewport', 'width=device-width, initial-scale=1')
-    .setFaviconUrl('https://www.google.com/s2/favicons?domain=uchicago.edu&sz=64');
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1');
 }
 
 /** First call from the browser: who is this, and everything they can see. */
@@ -538,6 +540,386 @@ function weeklySummary() {
   else if (cfg.webhook) slackWebhook_(text);
 }
 
+/* ======================= Claude bridge (through Google Drive) =======================
+   Lets Claude (or any assistant using a person's own Google Drive) read and change the
+   tracker with no API keys:
+     - Claude writes a JSON file named "<anything>.request.json" into the Claude inbox folder.
+     - Every minute, processClaudeInbox() picks it up. The person who owns that file (Google
+       says who created it) is who the changes are made as, with the same permission rules
+       as the app. Only people on the roster can do anything.
+     - It writes "<anything>.result.json" back, and keeps "tracker-snapshot.json" current:
+       teams, people, projects, checklists and open tasks, plus instructions for Claude.
+   Run setupClaudeBridge() once from the editor to create the folder and the trigger. */
+
+var CLAUDE_INSTRUCTIONS = [
+  'This folder connects Claude to the AI Safety @ UChicago team tracker.',
+  'To change the tracker, create a plain-text file in this folder whose name ends in ".request.json" (e.g. "2027-01-03-marketing.request.json"). Within about a minute it is processed as the person who created the file, and "<same name>.result.json" appears with the outcome (task ids and links). Read it to confirm.',
+  'Body: {"notify": false, "requests": [ ... ]}. notify=false (default) sends no Slack messages; people still see new tasks in the tracker.',
+  'Actions: createTask {title, team, owner, collaborators[], due, start, priority, status, project, checklist, notes, steps:[{text, owner, due}], links:[{url, title}]} | updateTask {task, set:{title, owner, collaborators, due, start, priority, status, team, project, notes}} | addSteps {task, steps[]} | completeStep {task, step} | comment {task, text} | checkin {task, health: on|risk|off, text} | requestHelp {task, to, message} | addLink {task, url, title} | createProject {name, team, start, due, description} | createChecklist {name, team, description, steps:[{text, offsetDays}]} (offsetDays = days before (-) or after the task due date) | deleteTask {task}.',
+  'People: email (best) or full name. Teams: id or name. Projects and checklists: name (a missing project is created). Dates: YYYY-MM-DD. priority: low|med|high|urgent. status: todo|doing|blocked|review|done. task: a task id from this snapshot, or its exact title.',
+  'A checklist adds its steps, dated from the task due date. createTask refuses a title that already exists on that team unless "allowDuplicate": true.',
+  'Use this snapshot for names, ids and what already exists. It is refreshed within a minute of any change.'
+].join('\n');
+
+/** Run once from the editor: creates the private Claude inbox folder, a first snapshot, and the 1-minute trigger. */
+function setupClaudeBridge() {
+  var folder = claudeFolder_();
+  if (!folder) {
+    folder = DriveApp.createFolder('AI Safety Tracker - Claude inbox');
+    PROPS.setProperty('CLAUDE_FOLDER_ID', folder.getId());
+  }
+  writeSnapshot_(readAll_(), PROPS.getProperty('DATA_VERSION') || '0');
+  installTriggers();
+  console.log('Claude inbox: ' + folder.getUrl() + '\nIt is private to you. To let someone else add tasks through their own Claude, share this folder with them as Editor.');
+}
+
+function claudeFolder_() {
+  var id = PROPS.getProperty('CLAUDE_FOLDER_ID');
+  if (!id) return null;
+  try { var f = DriveApp.getFolderById(id); return f.isTrashed() ? null : f; } catch (e) { return null; }
+}
+
+/** Time-driven (every minute). Cheap when there is nothing to do. */
+function processClaudeInbox() {
+  var folder = claudeFolder_();
+  if (!folder) return;
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) return;
+  var state = null, events = [];
+  try {
+    var it = folder.searchFiles("title contains '.request' and trashed = false");
+    var files = [];
+    while (it.hasNext()) { var f = it.next(); if (/\.request(\.json|\.txt)?$/i.test(f.getName())) files.push(f); }
+    if (files.length) {
+      var done = JSON.parse(PROPS.getProperty('CLAUDE_PROCESSED') || '[]');
+      files.sort(function (a, b) { return a.getDateCreated() - b.getDateCreated(); });
+      files.slice(0, 20).forEach(function (f) {
+        if (done.indexOf(f.getId()) !== -1) return;
+        state = state || readAll_();
+        var out;
+        try { out = handleClaudeRequest_(state, f); }
+        catch (e) { out = { result: { file: f.getName(), ok: false, error: String(e && e.message || e) }, events: [] }; }
+        events = events.concat(out.events || []);
+        var base = f.getName().replace(/\.request(\.json|\.txt)?$/i, '');
+        folder.createFile(base + '.result.json', JSON.stringify(out.result, null, 2), MimeType.PLAIN_TEXT);
+        done.push(f.getId());
+        try { f.setName(base + '.processed.json'); } catch (e) { console.warn('Could not rename ' + f.getName() + ': ' + e); }
+      });
+      PROPS.setProperty('CLAUDE_PROCESSED', JSON.stringify(done.slice(-300)));
+    }
+    var ver = PROPS.getProperty('DATA_VERSION') || '0';
+    if (ver !== PROPS.getProperty('SNAPSHOT_VERSION') || PROPS.getProperty('SNAPSHOT_DAY') !== TrackerCore.todayKey()) {
+      writeSnapshot_(state || readAll_(), ver);
+    }
+  } finally {
+    lock.releaseLock();
+  }
+  if (events.length) { try { notify_(state, events); } catch (e) { console.warn('Slack notify failed: ' + e); } }
+}
+
+function readRequestText_(f) {
+  if (f.getMimeType() === MimeType.GOOGLE_DOCS) return DocumentApp.openById(f.getId()).getBody().getText();
+  return f.getBlob().getDataAsString();
+}
+
+function handleClaudeRequest_(state, f) {
+  var owner = f.getOwner();
+  var email = owner ? String(owner.getEmail()).toLowerCase() : '';
+  var result = { file: f.getName(), as: email, processedAt: new Date().toISOString(), ok: false, results: [] };
+  var domain = (PROPS.getProperty('ALLOWED_DOMAIN') || 'uchicago.edu').toLowerCase();
+  if (!email || email.slice(-domain.length - 1) !== '@' + domain) { result.error = 'Requests must come from an @' + domain + ' account (this file belongs to ' + (email || 'nobody') + ').'; return { result: result }; }
+  var me = TrackerCore.personByEmail(state, email);
+  if (!me) { result.error = email + ' is not on the tracker roster.'; return { result: result }; }
+  var text = readRequestText_(f);
+  if (text.length > 300000) { result.error = 'Request is too large (max 300 KB).'; return { result: result }; }
+  var body;
+  try { body = JSON.parse(text.replace(/^\s*```(?:json)?\s*/i, '').replace(/\s*```\s*$/, '')); }
+  catch (e) { result.error = 'Not valid JSON: ' + e.message; return { result: result }; }
+  var reqs = Array.isArray(body) ? body : body && body.requests;
+  if (!Array.isArray(reqs)) { result.error = 'Expected {"requests": [...]}.'; return { result: result }; }
+  var notify = !Array.isArray(body) && body.notify === true;
+  var changed = {}, events = [];
+  reqs.slice(0, 100).forEach(function (rq, i) {
+    var r = runClaudeAction_(state, me, rq || {}, notify);
+    var row = { index: i, action: rq && rq.action, ok: r.ok };
+    ['error', 'taskId', 'title', 'url', 'projectId', 'createdProject', 'warnings'].forEach(function (k) { if (r[k] !== undefined && r[k] !== null) row[k] = r[k]; });
+    result.results.push(row);
+    r.changed.forEach(function (c) { (changed[c.coll] = changed[c.coll] || {})[c.id] = true; });
+    events = events.concat(r.events);
+  });
+  Object.keys(changed).forEach(function (coll) {
+    writeItems_(coll, Object.keys(changed[coll]).map(function (id) { return TrackerCore.byId(state[coll], id); }).filter(Boolean));
+  });
+  SpreadsheetApp.flush();
+  if (reqs.length > 100) result.warning = 'Only the first 100 requests were processed.';
+  result.ok = result.results.every(function (r) { return r.ok; });
+  return { result: result, events: notify ? events : [] };
+}
+
+/* name resolution for requests */
+function cl_norm_(v) { return String(v == null ? '' : v).trim().toLowerCase(); }
+function cl_person_(state, v) {
+  v = cl_norm_(v).replace(/^@/, '');
+  if (!v) return null;
+  var ppl = TrackerCore.activePeople(state);
+  var hit = ppl.filter(function (p) { return p.id === v || (p.email && p.email.toLowerCase() === v) || p.name.toLowerCase() === v; })[0];
+  if (hit) return hit;
+  var first = ppl.filter(function (p) { return p.name.toLowerCase().split(' ')[0] === v; });
+  if (first.length === 1) return first[0];
+  var em = ppl.filter(function (p) { return p.email && p.email.split('@')[0].indexOf(v) === 0; });
+  return em.length === 1 ? em[0] : null;
+}
+function cl_team_(state, v) {
+  v = cl_norm_(v).replace(/^#/, '');
+  if (!v) return null;
+  var ts = state.teams.filter(function (t) { return !t.deleted; });
+  return ts.filter(function (t) { return t.id === v || t.name.toLowerCase() === v; })[0] || null;
+}
+function cl_project_(state, v, teamId) {
+  v = cl_norm_(v);
+  if (!v) return null;
+  var ps = state.projects.filter(function (p) { return !p.deleted && (p.id === v || p.name.toLowerCase() === v); });
+  return ps.filter(function (p) { return !teamId || p.team === teamId; })[0] || (teamId ? null : ps[0]) || null;
+}
+function cl_checklist_(state, v) {
+  v = cl_norm_(v);
+  if (!v) return null;
+  var ts = state.templates.filter(function (t) { return !t.deleted; });
+  return ts.filter(function (t) { return t.id === v || t.name.toLowerCase() === v; })[0] ||
+    ts.filter(function (t) { return t.name.toLowerCase().indexOf(v) === 0; })[0] || null;
+}
+function cl_task_(state, v) {
+  var s = String(v == null ? '' : v).trim();
+  if (!s) return { error: 'Missing "task".' };
+  var t = TrackerCore.task(state, s);
+  if (t && !t.deleted) return { task: t };
+  var m = TrackerCore.activeTasks(state).filter(function (x) { return x.title.toLowerCase() === s.toLowerCase(); });
+  if (m.length === 1) return { task: m[0] };
+  return { error: m.length ? 'Several tasks are titled "' + s + '"; use the task id.' : 'No task "' + s + '".' };
+}
+function cl_date_(v, label) {
+  if (v === null || v === '') return { value: null };
+  if (v === undefined) return {};
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(v))) return { error: label + ' must be YYYY-MM-DD (got "' + v + '").' };
+  return { value: String(v) };
+}
+var CL_STATUS = { todo: 'todo', 'not started': 'todo', doing: 'doing', 'in progress': 'doing', blocked: 'blocked', review: 'review', 'in review': 'review', done: 'done', complete: 'done', completed: 'done' };
+var CL_PRIO = { low: 'low', med: 'med', medium: 'med', high: 'high', urgent: 'urgent' };
+
+function runClaudeAction_(state, me, rq, notify) {
+  var out = { ok: false, changed: [], events: [], warnings: [] };
+  function fail(msg) { out.error = msg; if (!out.warnings.length) delete out.warnings; return out; }
+  function apply(op) {
+    var r = TrackerCore.applyOp(state, op, me.id);
+    if (!r.ok) return r.error;
+    out.changed = out.changed.concat(r.changed);
+    out.events = out.events.concat(r.events);
+    return null;
+  }
+  function people(list) {
+    var ids = [];
+    for (var i = 0; i < (list || []).length; i++) { var p = cl_person_(state, list[i]); if (!p) return { error: 'No one on the roster matches "' + list[i] + '".' }; ids.push(p.id); }
+    return { ids: ids };
+  }
+  function buildSteps(list) {
+    var steps = [];
+    for (var i = 0; i < (list || []).length; i++) {
+      var s = typeof list[i] === 'string' ? { text: list[i] } : (list[i] || {});
+      if (!String(s.text || '').trim()) continue;
+      var who = null;
+      if (s.owner) { var p = cl_person_(state, s.owner); if (!p) return { error: 'No one on the roster matches step owner "' + s.owner + '".' }; who = p.id; }
+      var d = cl_date_(s.due, 'Step due date');
+      if (d.error) return { error: d.error };
+      steps.push(TrackerCore.newStep(s.text, { assignee: who, due: d.value || null }));
+    }
+    return { steps: steps };
+  }
+  function projectFor(name, teamId) {
+    if (name === null || name === '') return { id: null };
+    var p = cl_project_(state, name, teamId);
+    if (p) return { id: p.id, team: p.team };
+    if (!teamId) return { error: 'Project "' + name + '" not found; give a team to create it.' };
+    var tm = TrackerCore.team(state, teamId);
+    var id = TrackerCore.uid('pr');
+    var err = apply({ type: 'upsert', coll: 'projects', item: { id: id, name: String(name).trim(), team: teamId, color: tm ? tm.color : '#64748b', description: '' } });
+    if (err) return { error: err };
+    out.createdProject = String(name).trim();
+    return { id: id, team: teamId };
+  }
+  var taskUrl = function (id) { return appUrl_() ? appUrl_() + '?task=' + encodeURIComponent(id) : ''; };
+
+  switch (rq.action) {
+    case 'createTask': {
+      var title = String(rq.title || '').trim();
+      if (!title) return fail('createTask needs a title.');
+      var team = null;
+      if (rq.team) { team = cl_team_(state, rq.team); if (!team) return fail('No team "' + rq.team + '". Teams: ' + state.teams.filter(function (t) { return !t.deleted; }).map(function (t) { return t.id; }).join(', ') + '.'); }
+      var teamId = team ? team.id : null;
+      var proj = { id: null };
+      if (rq.project) {
+        var existing = cl_project_(state, rq.project, teamId);
+        if (existing) { proj = { id: existing.id, team: existing.team }; teamId = teamId || existing.team; }
+        else if (!teamId) return fail('Project "' + rq.project + '" not found; give a team to create it.');
+      }
+      if (!teamId) return fail('createTask needs a team.');
+      if (!rq.allowDuplicate && TrackerCore.activeTasks(state).some(function (t) { return t.team === teamId && t.title.toLowerCase() === title.toLowerCase(); })) {
+        var dup = TrackerCore.activeTasks(state).filter(function (t) { return t.team === teamId && t.title.toLowerCase() === title.toLowerCase(); })[0];
+        out.taskId = dup.id; out.url = taskUrl(dup.id);
+        return fail('A task with this title already exists on that team (id ' + dup.id + '). Set "allowDuplicate": true to add another.');
+      }
+      var owner = null;
+      if (rq.owner) { var op_ = cl_person_(state, rq.owner); if (!op_) return fail('No one on the roster matches owner "' + rq.owner + '".'); owner = op_.id; }
+      var collab = people(rq.collaborators);
+      if (collab.error) return fail(collab.error);
+      var due = cl_date_(rq.due, 'due'); if (due.error) return fail(due.error);
+      var start = cl_date_(rq.start, 'start'); if (start.error) return fail(start.error);
+      var prio = rq.priority ? CL_PRIO[cl_norm_(rq.priority)] : 'med';
+      if (!prio) return fail('priority must be low, med, high or urgent.');
+      var status = rq.status ? CL_STATUS[cl_norm_(rq.status)] : 'todo';
+      if (!status) return fail('status must be todo, doing, blocked, review or done.');
+      var steps = [];
+      if (rq.checklist) {
+        var tpl = cl_checklist_(state, rq.checklist);
+        if (!tpl) out.warnings.push('Checklist "' + rq.checklist + '" not found; no checklist steps added.');
+        else (tpl.steps || []).forEach(function (s) { steps.push(TrackerCore.newStep(s.text, { due: due.value && typeof s.offsetDays === 'number' ? TrackerCore.addDays(due.value, s.offsetDays) : null })); });
+      }
+      var extra = buildSteps(rq.steps);
+      if (extra.error) return fail(extra.error);
+      steps = steps.concat(extra.steps);
+      var links = [];
+      (rq.links || []).forEach(function (l) {
+        if (l && TrackerCore.isHttpUrl(l.url)) links.push({ id: TrackerCore.uid('l'), title: String(l.title || '').trim() || TrackerCore.titleFromUrl(l.url), url: String(l.url).trim(), kind: TrackerCore.linkKind(l.url), addedBy: me.id, at: TrackerCore.nowIso() });
+        else out.warnings.push('Skipped a link that is not a full https:// URL.');
+      });
+      if (rq.project && !proj.id) { var np = projectFor(rq.project, teamId); if (np.error) return fail(np.error); proj = np; }
+      var id = TrackerCore.uid('t');
+      var err = apply({ type: 'createTask', silent: !notify, task: {
+        id: id, title: title, team: teamId, project: proj.id, owner: owner, collaborators: collab.ids,
+        dueDate: due.value || null, startDate: start.value || null, priority: prio, status: status,
+        description: String(rq.notes || ''), steps: steps, links: links } });
+      if (err) return fail(err);
+      out.ok = true; out.taskId = id; out.title = title; out.url = taskUrl(id); out.projectId = proj.id || undefined;
+      break;
+    }
+    case 'updateTask': {
+      var ref = cl_task_(state, rq.task); if (ref.error) return fail(ref.error);
+      var t = ref.task, set = rq.set || {}, patch = {};
+      if ('title' in set) patch.title = String(set.title || '');
+      if ('owner' in set) { if (!set.owner) patch.owner = null; else { var po = cl_person_(state, set.owner); if (!po) return fail('No one on the roster matches owner "' + set.owner + '".'); patch.owner = po.id; } }
+      if ('collaborators' in set) { var cs = people(set.collaborators); if (cs.error) return fail(cs.error); patch.collaborators = cs.ids; }
+      if ('due' in set) { var dd = cl_date_(set.due, 'due'); if (dd.error) return fail(dd.error); patch.dueDate = dd.value; }
+      if ('start' in set) { var sd = cl_date_(set.start, 'start'); if (sd.error) return fail(sd.error); patch.startDate = sd.value; }
+      if ('priority' in set) { if (!CL_PRIO[cl_norm_(set.priority)]) return fail('priority must be low, med, high or urgent.'); patch.priority = CL_PRIO[cl_norm_(set.priority)]; }
+      if ('status' in set) { if (!CL_STATUS[cl_norm_(set.status)]) return fail('status must be todo, doing, blocked, review or done.'); patch.status = CL_STATUS[cl_norm_(set.status)]; }
+      if ('team' in set) { var tt = cl_team_(state, set.team); if (!tt) return fail('No team "' + set.team + '".'); patch.team = tt.id; }
+      if ('project' in set) { var pp = projectFor(set.project, patch.team || t.team); if (pp.error) return fail(pp.error); patch.project = pp.id; }
+      if ('notes' in set) patch.description = String(set.notes || '');
+      var e1 = apply({ type: 'updateTask', id: t.id, patch: patch }); if (e1) return fail(e1);
+      out.ok = true; out.taskId = t.id; out.title = t.title; out.url = taskUrl(t.id);
+      break;
+    }
+    case 'addSteps': {
+      var r2 = cl_task_(state, rq.task); if (r2.error) return fail(r2.error);
+      var bs = buildSteps(rq.steps); if (bs.error) return fail(bs.error);
+      for (var i = 0; i < bs.steps.length; i++) { var e2 = apply({ type: 'addStep', taskId: r2.task.id, step: bs.steps[i] }); if (e2) return fail(e2); }
+      out.ok = true; out.taskId = r2.task.id; out.title = r2.task.title; out.url = taskUrl(r2.task.id);
+      break;
+    }
+    case 'completeStep': case 'uncompleteStep': {
+      var r3 = cl_task_(state, rq.task); if (r3.error) return fail(r3.error);
+      var want = cl_norm_(rq.step);
+      var st = (r3.task.steps || []).filter(function (s) { return s.id === rq.step || s.text.toLowerCase() === want; })[0] ||
+        (r3.task.steps || []).filter(function (s) { return want && s.text.toLowerCase().indexOf(want) === 0; })[0];
+      if (!st) return fail('No step "' + rq.step + '" on that task.');
+      var e3 = apply({ type: 'updateStep', taskId: r3.task.id, stepId: st.id, patch: { done: rq.action === 'completeStep' } }); if (e3) return fail(e3);
+      out.ok = true; out.taskId = r3.task.id; out.title = r3.task.title; out.url = taskUrl(r3.task.id);
+      break;
+    }
+    case 'comment': case 'checkin': case 'addLink': case 'requestHelp': case 'deleteTask': {
+      var r4 = cl_task_(state, rq.task); if (r4.error) return fail(r4.error);
+      var op;
+      if (rq.action === 'comment') op = { type: 'addComment', taskId: r4.task.id, text: rq.text, id: TrackerCore.uid('f') };
+      else if (rq.action === 'checkin') op = { type: 'checkin', taskId: r4.task.id, health: cl_norm_(rq.health), text: rq.text || '', id: TrackerCore.uid('f') };
+      else if (rq.action === 'addLink') op = { type: 'addLink', taskId: r4.task.id, link: { id: TrackerCore.uid('l'), url: rq.url, title: rq.title || '' } };
+      else if (rq.action === 'requestHelp') { var hp = cl_person_(state, rq.to); if (!hp) return fail('No one on the roster matches "' + rq.to + '".'); op = { type: 'requestHelp', taskId: r4.task.id, to: hp.id, message: rq.message || '', id: TrackerCore.uid('h') }; }
+      else op = { type: 'deleteTask', id: r4.task.id };
+      var e4 = apply(op); if (e4) return fail(e4);
+      out.ok = true; out.taskId = r4.task.id; out.title = r4.task.title; out.url = taskUrl(r4.task.id);
+      break;
+    }
+    case 'createProject': {
+      var tp = cl_team_(state, rq.team); if (!tp) return fail('createProject needs a valid team.');
+      var nm = String(rq.name || '').trim(); if (!nm) return fail('createProject needs a name.');
+      var ex = cl_project_(state, nm, tp.id);
+      var s1 = cl_date_(rq.start, 'start'); if (s1.error) return fail(s1.error);
+      var d1 = cl_date_(rq.due, 'due'); if (d1.error) return fail(d1.error);
+      var item = { id: ex ? ex.id : TrackerCore.uid('pr'), name: nm, team: tp.id };
+      if (!ex) item.color = tp.color;
+      if (s1.value !== undefined) item.startDate = s1.value;
+      if (d1.value !== undefined) item.dueDate = d1.value;
+      if (rq.description !== undefined) item.description = String(rq.description);
+      var e5 = apply({ type: 'upsert', coll: 'projects', item: item }); if (e5) return fail(e5);
+      out.ok = true; out.projectId = item.id; out.title = nm;
+      if (ex) out.warnings.push('Project already existed; updated it.');
+      break;
+    }
+    case 'createChecklist': {
+      var cn = String(rq.name || '').trim(); if (!cn) return fail('createChecklist needs a name.');
+      var ct = null;
+      if (rq.team) { ct = cl_team_(state, rq.team); if (!ct) return fail('No team "' + rq.team + '".'); }
+      var csteps = (rq.steps || []).map(function (x) {
+        var o = typeof x === 'string' ? { text: x } : (x || {});
+        var step = { text: String(o.text || '').trim() };
+        if (typeof o.offsetDays === 'number') step.offsetDays = Math.round(o.offsetDays);
+        return step;
+      }).filter(function (x) { return x.text; });
+      if (!csteps.length) return fail('createChecklist needs at least one step.');
+      var ce = state.templates.filter(function (t) { return !t.deleted && t.name.toLowerCase() === cn.toLowerCase(); })[0];
+      var citem = { id: ce ? ce.id : TrackerCore.uid('tpl'), name: cn, team: ct ? ct.id : null, description: String(rq.description || ''), steps: csteps, links: ce ? ce.links || [] : [] };
+      var e6 = apply({ type: 'upsert', coll: 'templates', item: citem }); if (e6) return fail(e6);
+      out.ok = true; out.title = cn;
+      if (ce) out.warnings.push('Checklist already existed; replaced its steps.');
+      break;
+    }
+    default:
+      return fail('Unknown action "' + rq.action + '".');
+  }
+  if (!out.warnings.length) delete out.warnings;
+  return out;
+}
+
+function buildSnapshot_(state) {
+  var today = TrackerCore.todayKey();
+  var monthAgo = new Date(Date.now() - 30 * 86400000).toISOString();
+  var pname = function (id) { var p = TrackerCore.person(state, id); return p ? p.name : null; };
+  var tasks = TrackerCore.activeTasks(state).filter(function (t) { return !TrackerCore.isDone(t) || (t.completedAt || '') >= monthAgo; });
+  tasks.sort(function (a, b) { return a.team < b.team ? -1 : a.team > b.team ? 1 : TrackerCore.compareTasks(a, b); });
+  return {
+    generatedAt: new Date().toISOString(), today: today, appUrl: appUrl_(),
+    instructions: CLAUDE_INSTRUCTIONS,
+    teams: state.teams.filter(function (t) { return !t.deleted; }).map(function (t) { return { id: t.id, name: t.name, leads: TrackerCore.teamLeads(state, t.id).map(function (p) { return p.name; }) }; }),
+    people: TrackerCore.activePeople(state).map(function (p) { return { name: p.name, email: p.email || null, role: p.role, teams: p.teams, title: p.title || '' }; }),
+    projects: state.projects.filter(function (p) { return !p.deleted && !p.archived; }).map(function (p) { return { id: p.id, name: p.name, team: p.team, start: p.startDate || null, due: p.dueDate || null }; }),
+    checklists: state.templates.filter(function (t) { return !t.deleted; }).map(function (t) { return { name: t.name, team: t.team || null, steps: (t.steps || []).length, description: t.description || '' }; }),
+    tasks: tasks.map(function (t) {
+      var prog = TrackerCore.stepProgress(t);
+      var proj = TrackerCore.byId(state.projects, t.project);
+      return { id: t.id, title: t.title, team: t.team, project: proj && !proj.deleted ? proj.name : null, owner: pname(t.owner), due: t.dueDate || null, start: t.startDate || null, status: t.status, priority: t.priority, health: t.health || null, steps: prog.total ? prog.done + '/' + prog.total : null, overdue: TrackerCore.isOverdue(t, today), openHelp: TrackerCore.openHelp(t).length };
+    })
+  };
+}
+function writeSnapshot_(state, version) {
+  var folder = claudeFolder_();
+  if (!folder) return;
+  var json = JSON.stringify(buildSnapshot_(state), null, 1);
+  var file = null, id = PROPS.getProperty('CLAUDE_SNAPSHOT_ID');
+  if (id) { try { file = DriveApp.getFileById(id); if (file.isTrashed()) file = null; } catch (e) { file = null; } }
+  if (file) file.setContent(json);
+  else { file = folder.createFile('tracker-snapshot.json', json, MimeType.PLAIN_TEXT); PROPS.setProperty('CLAUDE_SNAPSHOT_ID', file.getId()); }
+  PROPS.setProperty('SNAPSHOT_VERSION', String(version));
+  PROPS.setProperty('SNAPSHOT_DAY', TrackerCore.todayKey());
+}
+
 /* ======================= setup (run from the editor) ======================= */
 
 /**
@@ -590,8 +972,9 @@ function setup_(withSamples) {
 /** (Re)installs the daily digest and Monday summary triggers. */
 function installTriggers() {
   ScriptApp.getProjectTriggers().forEach(function (t) {
-    if (['dailyDigest', 'weeklySummary'].indexOf(t.getHandlerFunction()) !== -1) ScriptApp.deleteTrigger(t);
+    if (['dailyDigest', 'weeklySummary', 'processClaudeInbox'].indexOf(t.getHandlerFunction()) !== -1) ScriptApp.deleteTrigger(t);
   });
+  if (PROPS.getProperty('CLAUDE_FOLDER_ID')) ScriptApp.newTrigger('processClaudeInbox').timeBased().everyMinutes(1).create();
   var hour = parseInt(PROPS.getProperty('DIGEST_HOUR') || '8', 10);
   ScriptApp.newTrigger('dailyDigest').timeBased().everyDays(1).atHour(hour).inTimezone('America/Chicago').create();
   ScriptApp.newTrigger('weeklySummary').timeBased().onWeekDay(ScriptApp.WeekDay.MONDAY).atHour(9).inTimezone('America/Chicago').create();
@@ -660,6 +1043,7 @@ function rowFor_(coll, item) {
 }
 function writeItems_(coll, items) {
   if (!items || !items.length) return;
+  PROPS.setProperty('DATA_VERSION', String(Date.now())); // tells the Claude snapshot to refresh
   var sh = sheet_(coll);
   var width = headers_(coll).length;
   var n = sh.getLastRow();
@@ -687,7 +1071,13 @@ function currentEmail_() {
   return email;
 }
 function joinMode_() { return (PROPS.getProperty('JOIN_MODE') || 'open').toLowerCase(); }
-function appUrl_() { try { return ScriptApp.getService().getUrl() || ''; } catch (e) { return ''; } }
+// Google often reports the editor-only /dev link here, so set APP_URL to the /exec link from
+// Deploy -> Manage deployments; links in Slack, results and "Copy link" then work for everyone.
+function appUrl_() {
+  var fixed = PROPS.getProperty('APP_URL');
+  if (fixed) return fixed.trim();
+  try { return ScriptApp.getService().getUrl() || ''; } catch (e) { return ''; }
+}
 // a little behind real time, so a poll never skips a write that landed while it was reading
 function serverTime_() { return new Date(Date.now() - 30000).toISOString(); }
 function integrations_(me) {
@@ -696,6 +1086,8 @@ function integrations_(me) {
   out.feedback = { email: !!PROPS.getProperty('FEEDBACK_EMAIL'), slack: !!cfg, github: !!(PROPS.getProperty('GITHUB_TOKEN') && PROPS.getProperty('GITHUB_REPO')) };
   var folderId = PROPS.getProperty('DRIVE_FOLDER_ID');
   if (folderId) out.driveRootUrl = 'https://drive.google.com/drive/folders/' + folderId;
+  var claudeId = PROPS.getProperty('CLAUDE_FOLDER_ID');
+  out.claude = claudeId ? { folderUrl: me && me.role === 'exec' ? 'https://drive.google.com/drive/folders/' + claudeId : '' } : null;
   if (me && me.role === 'exec') out.sheetUrl = 'https://docs.google.com/spreadsheets/d/' + PROPS.getProperty('SPREADSHEET_ID') + '/edit';
   return out;
 }

@@ -344,6 +344,7 @@
     if (!el || !el.dataset.defaults) d = Object.assign(currentDefaults(), d);
     App.openNewTask(d);
   };
+  App.currentDefaults = function () { return currentDefaults(); };
   function currentDefaults() {
     var r = S.route;
     if (r.path === 'team') return { team: r.id };

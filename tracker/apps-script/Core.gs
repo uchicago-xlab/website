@@ -325,11 +325,14 @@ var TrackerCore = (function () {
         });
         if (task(state, t.id)) return fail('Duplicate task id.');
         t.title = trimStr(t.title, 300);
+        if (!find(STATUSES, function (x) { return x.id === t.status; })) t.status = 'todo';
+        if (t.status === 'done') t.completedAt = at;
         state.tasks.push(t);
         log(t, { kind: 'activity', action: 'created' });
         if (t.owner && t.owner !== actorId) {
+          // the owner always sees it in their Inbox; `silent` (bulk import) skips the Slack ping
           t.feed[t.feed.length - 1].notify = [t.owner];
-          emit('assigned', t, [t.owner]);
+          if (!op.silent) emit('assigned', t, [t.owner]);
         }
         touch('tasks', t);
         break;
