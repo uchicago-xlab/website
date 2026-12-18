@@ -670,6 +670,24 @@
   };
 
   /* ======================= Settings ======================= */
+  function slackBotSettings(I, isExec) {
+    var si = I.slackInfo || {};
+    var watching = liveTeams().filter(function (t) { return t.slackWatch && t.slackChannel; }).map(function (t) { return t.name; });
+    return '<div class="slack-settings">' +
+      '<div class="hint"><b>Watching for to-dos:</b> ' + (watching.length ? esc(watching.join(', ')) : 'no channels yet (Teams → Edit → “Watch this channel”)') + '</div>' +
+      '<div class="hint"><b>Claude suggestions:</b> ' + (si.claude ? 'on. Up to ' + 5 + ' suggestions per channel per day, plus anything someone marks with 📌 or @Tracker.' : 'off. 📌 and @Tracker still work; add <code>ANTHROPIC_API_KEY</code> in Apps Script to let Claude spot to-dos and read replies.') + '</div>' +
+      '<div class="hint"><b>Quiet hours:</b> no DMs ' + esc(si.quietHours || '22-8') + ' (Chicago time).</div>' +
+      (isExec ? '<div class="row" style="gap:6px;margin:8px 0 4px"><label class="field-label" for="wins-ch" style="margin:0;white-space:nowrap">“Done” posts channel</label><input id="wins-ch" class="input" style="max-width:170px;padding:5px 8px;font-size:13px" placeholder="C0123ABCD" value="' + esc(si.wins || '') + '"><button type="button" class="btn sm" data-act="saveWins">Save</button></div><div class="hint" style="margin-bottom:8px">A shared #wins channel for “✅ … finished …” posts. Leave empty to post them in each team’s channel.</div>' : (si.wins ? '<div class="hint"><b>Done posts</b> go to the shared wins channel.</div>' : '')) +
+      '</div>';
+  }
+  App.actions.saveWins = function () {
+    var v = (document.getElementById('wins-ch') || {}).value || '';
+    App.server('saveSlackSettings', { winsChannel: v.trim() }).then(function (res) {
+      if (res && res.integrations) App.S.integrations = res.integrations;
+      App.render();
+      App.toast(v.trim() ? 'Done posts will go to that channel. Invite @Tracker there if it’s private.' : 'Done posts will go to each team’s channel.');
+    }).catch(function (e) { App.toast(e.message || String(e), { type: 'err' }); });
+  };
   V.settings = function () {
     var m = me(), isExec = C.isExec(m), canPeople = C.canManagePeople(st(), m.id);
     var I = App.S.integrations;
@@ -683,6 +701,7 @@
     html += '<div class="section-title" style="margin-top:22px">Integrations</div><div class="grid-2">';
     html += '<div class="card int-card"><div class="int-head"><div class="int-logo" style="background:#4a154b">#</div><div style="flex:1"><b>Slack</b><div class="hint">Notifications, nudges and daily digests</div></div>' + (I.slack ? '<span class="status-tag on">Connected (' + (I.slack === 'bot' ? 'bot: DMs + channels' : 'webhook: one channel') + ')</span>' : '<span class="status-tag off">Not connected</span>') + '</div>' +
       '<ul class="hint" style="padding-left:18px;margin:6px 0 10px"><li>DMs someone when they’re assigned a task or a step, @mentioned, nudged, or asked for help</li><li>Posts to the team channel when a task is blocked, finished, or posted as off track</li><li>8am daily DM: your overdue and due-soon tasks; daily team digest of overdue, blocked and stale tasks</li><li>Monday summary for exec</li></ul>' +
+      (App.S.mode === 'live' && I.slack === 'bot' ? slackBotSettings(I, isExec) : '') +
       (App.S.mode === 'live' ? (I.slack ? '<button type="button" class="btn sm" data-act="slackTest">' + icon('send', 12) + 'Send a test message</button>' : '<div class="hint">An exec member needs to add a Slack token in Apps Script (see <b>tracker/README.md</b> → “Connect Slack”).</div>') : '<div class="hint">In demo mode, notifications appear as purple 💬 toasts showing what Slack would send. Deploy with Google Apps Script to turn them on (see <b>tracker/README.md</b>).</div>') + '</div>';
     html += '<div class="card int-card"><div class="int-head"><div class="int-logo" style="background:#1a73e8">G</div><div style="flex:1"><b>Google Drive &amp; Sheets</b><div class="hint">Data storage, sign-in and shared docs</div></div>' + (App.S.mode === 'live' ? '<span class="status-tag on">Connected</span>' : '<span class="status-tag off">Demo</span>') + '</div>' +
       '<ul class="hint" style="padding-left:18px;margin:6px 0 10px"><li>Everyone signs in with their UChicago Google account, so every change is tied to a real person</li><li>Tasks are stored in a Google Sheet you own: easy to export, audit, or back up</li><li>One click creates a Doc / Sheet / Slides / folder inside the task’s shared Drive folder and attaches it</li><li>Paste any Drive link and the tracker picks up its real file name</li></ul>' +

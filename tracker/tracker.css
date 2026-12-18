@@ -503,3 +503,6 @@ button.stat:hover { border-color: #cfd2d8; }
   .help-toc-link { border: 1px solid var(--line); }
   .help-table td:first-child { white-space: normal; }
 }
+
+.slack-settings { border-top: 1px solid var(--line-2); border-bottom: 1px solid var(--line-2); padding: 8px 0; margin: 0 0 10px; display: grid; gap: 4px; }
+.slack-settings code { background: var(--line-2); padding: 0 4px; border-radius: 4px; font-size: 12px; }

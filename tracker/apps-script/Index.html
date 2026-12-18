@@ -514,6 +514,9 @@ button.stat:hover { border-color: #cfd2d8; }
   .help-table td:first-child { white-space: normal; }
 }
 
+.slack-settings { border-top: 1px solid var(--line-2); border-bottom: 1px solid var(--line-2); padding: 8px 0; margin: 0 0 10px; display: grid; gap: 4px; }
+.slack-settings code { background: var(--line-2); padding: 0 4px; border-radius: 4px; font-size: 12px; }
+
 </style>
 </head>
 <body>
@@ -872,13 +875,16 @@ var TrackerCore = (function () {
           if (k === 'team' && !team(state, after)) return;
           t[k] = clone(after);
           if (k === 'status') {
-            log(t, { kind: 'activity', action: 'status', value: after, from: before });
+            var doneNote = after === 'done' ? trimStr(op.note, 1000) : '';
+            log(t, doneNote ? { kind: 'activity', action: 'status', value: after, from: before, text: doneNote } : { kind: 'activity', action: 'status', value: after, from: before });
             if (after === 'done') {
               t.completedAt = at;
+              t.completionNote = doneNote || null;
               var watchers = [t.createdBy].concat(teamLeads(state, t.team).map(function (p) { return p.id; }));
-              emit('done', t, watchers);
+              emit('done', t, watchers, doneNote ? { note: doneNote } : null);
             } else {
               t.completedAt = null;
+              t.completionNote = null;
             }
             if (after === 'blocked') {
               var leads = teamLeads(state, t.team).map(function (p) { return p.id; });
@@ -1103,6 +1109,17 @@ var TrackerCore = (function () {
         touch('tasks', t);
         break;
       }
+      case 'completionNote': {
+        var t = getTask(op.taskId);
+        if (!isDone(t)) return fail('The task isn’t complete yet.');
+        if (t.owner !== actorId) requireEdit(t);
+        var note = trimStr(op.note, 1000);
+        if (!note) return fail('The note is empty.');
+        t.completionNote = note;
+        log(t, { kind: 'activity', action: 'doneNote', text: note });
+        touch('tasks', t);
+        break;
+      }
       case 'nudge': {
         var t = getTask(op.taskId);
         if (!t.owner) return fail('Nobody owns this task yet. Assign an owner first.');
@@ -1259,7 +1276,7 @@ var TrackerCore = (function () {
         channel = t ? t.team : null;
         break;
       case 'done':
-        text = '✅ ' + byName + ' completed ' + title;
+        text = '✅ ' + byName + ' completed ' + title + (ev.note ? ': “' + clip(ev.note, 300) + '”' : '');
         channel = t ? t.team : null;
         // DM only people outside the team (e.g. whoever requested it); the team sees the channel post
         dm = dm.filter(function (id) { var p = person(state, id); return p && t && !has(p.teams, t.team); });
@@ -2820,6 +2837,24 @@ var App = window.App = window.App || {};
   };
 
   /* ======================= Settings ======================= */
+  function slackBotSettings(I, isExec) {
+    var si = I.slackInfo || {};
+    var watching = liveTeams().filter(function (t) { return t.slackWatch && t.slackChannel; }).map(function (t) { return t.name; });
+    return '<div class="slack-settings">' +
+      '<div class="hint"><b>Watching for to-dos:</b> ' + (watching.length ? esc(watching.join(', ')) : 'no channels yet (Teams → Edit → “Watch this channel”)') + '</div>' +
+      '<div class="hint"><b>Claude suggestions:</b> ' + (si.claude ? 'on. Up to ' + 5 + ' suggestions per channel per day, plus anything someone marks with 📌 or @Tracker.' : 'off. 📌 and @Tracker still work; add <code>ANTHROPIC_API_KEY</code> in Apps Script to let Claude spot to-dos and read replies.') + '</div>' +
+      '<div class="hint"><b>Quiet hours:</b> no DMs ' + esc(si.quietHours || '22-8') + ' (Chicago time).</div>' +
+      (isExec ? '<div class="row" style="gap:6px;margin:8px 0 4px"><label class="field-label" for="wins-ch" style="margin:0;white-space:nowrap">“Done” posts channel</label><input id="wins-ch" class="input" style="max-width:170px;padding:5px 8px;font-size:13px" placeholder="C0123ABCD" value="' + esc(si.wins || '') + '"><button type="button" class="btn sm" data-act="saveWins">Save</button></div><div class="hint" style="margin-bottom:8px">A shared #wins channel for “✅ … finished …” posts. Leave empty to post them in each team’s channel.</div>' : (si.wins ? '<div class="hint"><b>Done posts</b> go to the shared wins channel.</div>' : '')) +
+      '</div>';
+  }
+  App.actions.saveWins = function () {
+    var v = (document.getElementById('wins-ch') || {}).value || '';
+    App.server('saveSlackSettings', { winsChannel: v.trim() }).then(function (res) {
+      if (res && res.integrations) App.S.integrations = res.integrations;
+      App.render();
+      App.toast(v.trim() ? 'Done posts will go to that channel. Invite @Tracker there if it’s private.' : 'Done posts will go to each team’s channel.');
+    }).catch(function (e) { App.toast(e.message || String(e), { type: 'err' }); });
+  };
   V.settings = function () {
     var m = me(), isExec = C.isExec(m), canPeople = C.canManagePeople(st(), m.id);
     var I = App.S.integrations;
@@ -2833,6 +2868,7 @@ var App = window.App = window.App || {};
     html += '<div class="section-title" style="margin-top:22px">Integrations</div><div class="grid-2">';
     html += '<div class="card int-card"><div class="int-head"><div class="int-logo" style="background:#4a154b">#</div><div style="flex:1"><b>Slack</b><div class="hint">Notifications, nudges and daily digests</div></div>' + (I.slack ? '<span class="status-tag on">Connected (' + (I.slack === 'bot' ? 'bot: DMs + channels' : 'webhook: one channel') + ')</span>' : '<span class="status-tag off">Not connected</span>') + '</div>' +
       '<ul class="hint" style="padding-left:18px;margin:6px 0 10px"><li>DMs someone when they’re assigned a task or a step, @mentioned, nudged, or asked for help</li><li>Posts to the team channel when a task is blocked, finished, or posted as off track</li><li>8am daily DM: your overdue and due-soon tasks; daily team digest of overdue, blocked and stale tasks</li><li>Monday summary for exec</li></ul>' +
+      (App.S.mode === 'live' && I.slack === 'bot' ? slackBotSettings(I, isExec) : '') +
       (App.S.mode === 'live' ? (I.slack ? '<button type="button" class="btn sm" data-act="slackTest">' + icon('send', 12) + 'Send a test message</button>' : '<div class="hint">An exec member needs to add a Slack token in Apps Script (see <b>tracker/README.md</b> → “Connect Slack”).</div>') : '<div class="hint">In demo mode, notifications appear as purple 💬 toasts showing what Slack would send. Deploy with Google Apps Script to turn them on (see <b>tracker/README.md</b>).</div>') + '</div>';
     html += '<div class="card int-card"><div class="int-head"><div class="int-logo" style="background:#1a73e8">G</div><div style="flex:1"><b>Google Drive &amp; Sheets</b><div class="hint">Data storage, sign-in and shared docs</div></div>' + (App.S.mode === 'live' ? '<span class="status-tag on">Connected</span>' : '<span class="status-tag off">Demo</span>') + '</div>' +
       '<ul class="hint" style="padding-left:18px;margin:6px 0 10px"><li>Everyone signs in with their UChicago Google account, so every change is tied to a real person</li><li>Tasks are stored in a Google Sheet you own: easy to export, audit, or back up</li><li>One click creates a Doc / Sheet / Slides / folder inside the task’s shared Drive folder and attaches it</li><li>Paste any Drive link and the tracker picks up its real file name</li></ul>' +
@@ -3008,7 +3044,8 @@ var App = window.App = window.App || {};
   function activityText(e) {
     switch (e.action) {
       case 'created': return 'created this task';
-      case 'status': return 'moved this to ' + App.statusPill(e.value);
+      case 'status': return 'moved this to ' + App.statusPill(e.value) + (e.text ? ': “' + esc(e.text) + '”' : '');
+      case 'doneNote': return 'added a completion note: “' + esc(e.text || '') + '”';
       case 'owner': return e.value ? 'made <b>' + esc(App.pname(e.value)) + '</b> the owner' : 'removed the owner';
       case 'due': return e.value ? 'changed the due date to <b>' + esc(App.fmtDate(e.value, { absolute: true })) + '</b>' + (e.from ? ' (was ' + esc(App.fmtDate(e.from, { absolute: true })) + ')' : '') : 'removed the due date';
       case 'collaborators': return 'added ' + esc((e.value || []).map(App.pname).join(', ')) + ' as collaborator' + ((e.value || []).length > 1 ? 's' : '');
@@ -3043,9 +3080,46 @@ var App = window.App = window.App || {};
     var t = C.task(st(), el.dataset.id);
     if (!t) return;
     var wasDone = C.isDone(t);
-    if (upd(t.id, { status: wasDone ? 'doing' : 'done' })) {
-      if (!wasDone) App.toast('Completed “' + t.title + '”', { icon: '🎉', action: { label: 'Undo', fn: function () { upd(t.id, { status: 'doing' }); } } });
-    }
+    // the big "Mark complete" button asks for an optional note; the list checkboxes stay one click
+    if (!wasDone && el.classList.contains('done-btn')) { App.openCompleteModal(t.id); return; }
+    if (upd(t.id, { status: wasDone ? 'doing' : 'done' }) && !wasDone) App.completedToast(t);
+  };
+  App.completedToast = function (t) {
+    App.toast('Completed “' + t.title + '”. Click its circle again to undo.', { icon: '🎉', timeout: 7000, action: { label: 'Add a note', fn: function () { App.openDoneNoteModal(t.id); } } });
+  };
+  function noteModal(o) {
+    App.modal({
+      title: o.title,
+      body: '<p class="hint" style="margin:0 0 8px">' + o.hint + '</p><textarea id="dn-note" class="textarea" style="min-height:90px" placeholder="e.g. Room 140 confirmed, 52 RSVPs. Recap photos in the Drive folder."></textarea>',
+      foot: '<button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn ' + (o.primaryOk ? 'ok' : 'primary') + '" id="dn-go">' + icon('check', 14) + esc(o.ok) + '</button>',
+      onMount: function (el, api) {
+        var ta = el.querySelector('#dn-note');
+        function go() { if (o.submit(ta.value.trim()) !== false) api.close(); }
+        el.querySelector('#dn-go').onclick = go;
+        ta.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); go(); } });
+      }
+    });
+  }
+  App.openCompleteModal = function (taskId) {
+    var t = C.task(st(), taskId);
+    noteModal({
+      title: 'Mark complete', ok: 'Complete', primaryOk: true,
+      hint: 'What got done? <span class="muted">Optional. It goes in the task’s history and in the Slack “done” message. Press Enter to finish.</span>',
+      submit: function (note) {
+        if (!App.dispatch({ type: 'updateTask', id: t.id, patch: { status: 'done' }, note: note })) return false;
+        App.toast('Completed “' + t.title + '” 🎉');
+      }
+    });
+  };
+  App.openDoneNoteModal = function (taskId) {
+    noteModal({
+      title: 'Add a completion note', ok: 'Save note',
+      hint: 'What got done? Added within a couple of minutes, it’s included in the Slack “done” message.',
+      submit: function (note) {
+        if (!note) return false;
+        return App.dispatch({ type: 'completionNote', taskId: taskId, note: note }) ? undefined : false;
+      }
+    });
   };
   A.takeTask = function (el) {
     var t = C.task(st(), el.dataset.id);
@@ -3490,14 +3564,17 @@ var App = window.App = window.App || {};
         var dis = (self && !isExec) || (lockedTeams && lockedTeams.indexOf(t.id) === -1);
         return '<label class="filter-btn" style="cursor:pointer"><input type="checkbox" value="' + esc(t.id) + '"' + (C.has(pteams, t.id) ? ' checked' : '') + (dis ? ' disabled' : '') + ' style="margin:0"> <span class="team-dot" style="background:' + esc(t.color) + '"></span>' + esc(t.name) + '</label>';
       }).join('') + '</div></div>' +
-      '<div><label class="field-label" for="pp-slack">Slack member ID <span class="muted">(optional)</span></label><input id="pp-slack" class="input" placeholder="U01ABCDEF" value="' + esc(p ? p.slackId || '' : '') + '"><div class="hint" style="margin-top:3px">Only needed if their Slack email differs from their UChicago email. Slack → profile → ⋯ → Copy member ID.</div></div></div>';
+      '<div><label class="field-label" for="pp-slack">Slack member ID <span class="muted">(optional)</span></label><input id="pp-slack" class="input" placeholder="U01ABCDEF" value="' + esc(p ? p.slackId || '' : '') + '"><div class="hint" style="margin-top:3px">Only needed if their Slack email differs from their UChicago email. Slack → profile → ⋯ → Copy member ID.</div></div>' +
+      '<div><label class="field-label" for="pp-notify">Slack notifications</label><select id="pp-notify" class="select">' +
+      [['all', 'Everything: assignments, mentions, help, nudges, comments and changes'], ['important', 'Important only: assigned to me, @mentions, help requests, nudges'], ['digest', 'Just the 8am daily digest'], ['off', 'Off: nothing from the tracker in Slack']].map(function (o) { return opt(o[0], o[1], (p && p.slackNotify || 'all') === o[0]); }).join('') +
+      '</select><div class="hint" style="margin-top:3px">DMs are bundled every couple of minutes and held overnight (10pm–8am).</div></div></div>';
     var canRemove = p && !self && (isExec || (me.role === 'lead' && C.canEditPerson(st(), me.id, p, {})));
     App.modal({
       title: p ? (self ? 'Your profile' : 'Edit ' + p.name) : 'Add person', body: body,
       foot: (canRemove ? '<button type="button" class="btn danger" id="pp-del">' + icon('trash', 14) + 'Remove from roster</button>' : '') + '<span class="spacer"></span><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="pp-go">Save</button>',
       onMount: function (el, api) {
         el.querySelector('#pp-go').onclick = function () {
-          var item = { name: el.querySelector('#pp-name').value.trim(), title: el.querySelector('#pp-title').value.trim(), slackId: el.querySelector('#pp-slack').value.trim() };
+          var item = { name: el.querySelector('#pp-name').value.trim(), title: el.querySelector('#pp-title').value.trim(), slackId: el.querySelector('#pp-slack').value.trim(), slackNotify: el.querySelector('#pp-notify').value };
           if (!item.name) { App.toast('Name is required.', { type: 'err' }); return; }
           if (p) item.id = p.id;
           if (!(self && !isExec)) {
@@ -3579,7 +3656,8 @@ var App = window.App = window.App || {};
     var body = '<div class="stack"><div class="grid-2"><div><label class="field-label" for="tm-name">Team name</label><input id="tm-name" class="input" value="' + esc(t ? t.name : '') + '"></div><div><label class="field-label" for="tm-color">Color</label><input id="tm-color" type="color" class="input" style="height:38px;padding:3px" value="' + esc(t ? t.color : '#64748b') + '"></div></div>' +
       '<div><label class="field-label" for="tm-desc">What this team does</label><textarea id="tm-desc" class="textarea">' + esc(t ? t.description || '' : '') + '</textarea></div>' +
       '<div class="grid-2"><div><label class="field-label" for="tm-slack">Slack channel ID</label><input id="tm-slack" class="input" placeholder="C0123ABCD" value="' + esc(t ? t.slackChannel || '' : '') + '"><div class="hint" style="margin-top:3px">In Slack: open the channel → name → bottom of the About tab. For a private channel, also type <code>/invite @Tracker</code> there (or channel name → Integrations → Add an App).</div></div>' +
-      '<div><label class="field-label" for="tm-drive">Team Drive folder link</label><input id="tm-drive" class="input" placeholder="https://drive.google.com/drive/folders/…" value="' + esc(t ? t.driveFolderUrl || '' : '') + '"><div class="hint" style="margin-top:3px">New task folders for this team are created inside it.</div></div></div></div>';
+      '<div><label class="field-label" for="tm-drive">Team Drive folder link</label><input id="tm-drive" class="input" placeholder="https://drive.google.com/drive/folders/…" value="' + esc(t ? t.driveFolderUrl || '' : '') + '"><div class="hint" style="margin-top:3px">New task folders for this team are created inside it.</div></div></div>' +
+      '<label class="row" style="gap:8px;font-size:13px;align-items:flex-start"><input type="checkbox" id="tm-watch"' + (t && t.slackWatch ? ' checked' : '') + ' style="margin-top:3px"><span><b>Watch this channel for to-dos.</b> The Tracker bot offers to turn messages into tasks, replying in the message’s thread (react 📌 to ask it, or let Claude suggest a few a day). Type <code>/invite @Tracker</code> in the channel so the bot can read it.</span></label></div>';
     App.modal({
       title: t ? 'Edit ' + t.name : 'Add team', body: body,
       foot: (t ? '<button type="button" class="btn danger" id="tm-del">' + icon('trash', 14) + 'Remove team</button>' : '') + '<span class="spacer"></span><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="tm-go">Save</button>',
@@ -3589,7 +3667,7 @@ var App = window.App = window.App || {};
           if (!name) { App.toast('Name is required.', { type: 'err' }); return; }
           var drive = el.querySelector('#tm-drive').value.trim();
           if (drive && !C.isHttpUrl(drive)) { App.toast('Drive folder should be a link.', { type: 'err' }); return; }
-          var item = { name: name, color: el.querySelector('#tm-color').value, description: el.querySelector('#tm-desc').value.trim(), slackChannel: el.querySelector('#tm-slack').value.trim(), driveFolderUrl: drive };
+          var item = { name: name, color: el.querySelector('#tm-color').value, description: el.querySelector('#tm-desc').value.trim(), slackChannel: el.querySelector('#tm-slack').value.trim(), driveFolderUrl: drive, slackWatch: el.querySelector('#tm-watch').checked };
           item.id = t ? t.id : name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || C.uid('team');
           if (!t && C.team(st(), item.id)) item.id = C.uid('team');
           if (App.dispatch({ type: 'upsert', coll: 'teams', item: item })) api.close();
@@ -3810,6 +3888,7 @@ var App = window.App = window.App || {};
           table([
             ['<b>Owner</b>', 'The one person accountable. Click <b>I’ll take it</b> on unowned tasks.'],
             ['<b>Collaborators</b>', 'People helping. The task shows up in their My work too.'],
+            ['<b>Completing</b>', '<b>Mark complete</b> asks for an optional note (“what got done?”), which is shared in the Slack done message. Ticking the circle in a list completes it in one click, and offers <b>Add a note</b>.'],
             ['<b>Status</b>', App.statusPill('todo') + ' ' + App.statusPill('doing') + ' ' + App.statusPill('blocked') + ' ' + App.statusPill('review') + ' ' + App.statusPill('done') + '<br><span class="muted">Marking a task Blocked alerts the team lead. In review alerts the lead and whoever requested it.</span>'],
             ['<b>Dates</b>', 'Due date is required in practice. Start date is optional and only places the task on the Timeline.'],
             ['<b>Health</b>', 'Set by the latest check-in: on track, at risk or off track.'],
@@ -3870,7 +3949,11 @@ var App = window.App = window.App || {};
           '<h4>Slack</h4><ul class="help-list"><li><b>DMs</b> when you’re assigned a task or step, @mentioned, nudged, asked for help, or someone resolves your help request.</li>' +
           '<li><b>Team channel posts</b> when a task is blocked, completed, or checked in as at risk or off track.</li>' +
           '<li><b>8am daily DM</b> listing your overdue and due-soon tasks, help requests waiting on you, and tasks that need a check-in (skipped if there’s nothing).</li>' +
-          '<li><b>Monday summary</b> for exec.</li></ul><p class="muted">Bulk imports and Claude requests don’t send Slack messages unless asked to, so setting things up doesn’t flood anyone.</p>';
+          '<li><b>“Done” posts</b> (with the completion note, if you add one) go to a shared wins channel, or to the team channel if none is set.</li>' +
+          '<li><b>Monday summary</b> for exec.</li></ul>' +
+          '<h4>Keeping it calm</h4><ul class="help-list"><li>DMs are bundled: several updates within a couple of minutes arrive as one message.</li><li>No DMs between 10pm and 8am; they wait for the morning.</li><li>Choose how much you get in your profile (Settings → Edit profile → Slack notifications): everything, important only, just the daily digest, or off.</li><li>Channel posts about the same task go in one thread.</li></ul>' +
+          '<h4>Turning Slack messages into tasks</h4><p>In channels the team has set to “watch” (e.g. #events, #marketing):</p><ul class="help-list"><li>React <b>📌</b> to any message, or start a message with <b>@Tracker</b>, and the bot drafts a task <b>in that message’s thread</b>.</li><li>If Claude is on, the bot also suggests a few likely to-dos a day on its own.</li><li>Answer its question in the thread (“Grace, by next Friday”) and the draft updates.</li><li>React <b>✅</b> on the draft to add it (it’s added as you, with a link back to the Slack thread), or <b>❌</b> to dismiss it.</li></ul>' +
+          '<p class="muted">Bulk imports and Claude requests don’t send Slack messages unless asked to, so setting things up doesn’t flood anyone.</p>';
       }
     },
     {
@@ -3944,6 +4027,7 @@ var App = window.App = window.App || {};
           '<li><b>Roster:</b> Settings → People → <b>Import roster</b> (one line per person: <code>Name, email, role, teams, title</code>) or <b>Add person</b>. Only exec can make someone a lead or exec.</li>' +
           '<li><b>Teams:</b> Settings → Teams → Edit to set each team’s description, <b>Slack channel ID</b> and <b>Drive folder</b>.</li>' +
           '<li><b>Slack:</b> one-time setup in the Apps Script project (a bot token in Script properties), then channel IDs per team. Settings → Integrations → <b>Send a test message</b> checks it.</li>' +
+          '<li><b>Slack to-dos:</b> in Settings → Teams → Edit, turn on <b>Watch this channel</b> and <code>/invite @Tracker</code> in that channel. Add <code>ANTHROPIC_API_KEY</code> in Script properties for Claude suggestions. Set a shared “done” channel under Settings → Integrations.</li>' +
           '<li><b>Claude:</b> run <code>setupClaudeBridge</code> once in the Apps Script editor, then share the Claude inbox folder with people who should be able to use it.</li>' +
           '<li><b>Feedback:</b> reports from the Feedback button appear in Settings → Feedback and are emailed to the maintainers.</li>' +
           '<li><b>Data:</b> everything is stored in the “AI Safety Tracker data” Google Sheet; Settings → Export downloads a full copy.</li>' +
@@ -5230,7 +5314,7 @@ var App = window.App = window.App || {};
         var status = col.dataset.dropStatus;
         App.dispatch({ type: 'updateTask', id: t.id, patch: { status: status } });
         if (status === 'blocked' && !C.openHelp(t).length) App.toast('Moved to Blocked. Who can unblock it?', { action: { label: 'Ask for help', fn: function () { App.openHelpModal(t.id); } } });
-        if (status === 'done') App.toast('Completed “' + t.title + '”', { icon: '🎉' });
+        if (status === 'done') App.completedToast(t);
       } else App.render();
     } else {
       var row = e.target.closest('[data-step-id]');

@@ -350,13 +350,16 @@ var TrackerCore = (function () {
           if (k === 'team' && !team(state, after)) return;
           t[k] = clone(after);
           if (k === 'status') {
-            log(t, { kind: 'activity', action: 'status', value: after, from: before });
+            var doneNote = after === 'done' ? trimStr(op.note, 1000) : '';
+            log(t, doneNote ? { kind: 'activity', action: 'status', value: after, from: before, text: doneNote } : { kind: 'activity', action: 'status', value: after, from: before });
             if (after === 'done') {
               t.completedAt = at;
+              t.completionNote = doneNote || null;
               var watchers = [t.createdBy].concat(teamLeads(state, t.team).map(function (p) { return p.id; }));
-              emit('done', t, watchers);
+              emit('done', t, watchers, doneNote ? { note: doneNote } : null);
             } else {
               t.completedAt = null;
+              t.completionNote = null;
             }
             if (after === 'blocked') {
               var leads = teamLeads(state, t.team).map(function (p) { return p.id; });
@@ -581,6 +584,17 @@ var TrackerCore = (function () {
         touch('tasks', t);
         break;
       }
+      case 'completionNote': {
+        var t = getTask(op.taskId);
+        if (!isDone(t)) return fail('The task isn’t complete yet.');
+        if (t.owner !== actorId) requireEdit(t);
+        var note = trimStr(op.note, 1000);
+        if (!note) return fail('The note is empty.');
+        t.completionNote = note;
+        log(t, { kind: 'activity', action: 'doneNote', text: note });
+        touch('tasks', t);
+        break;
+      }
       case 'nudge': {
         var t = getTask(op.taskId);
         if (!t.owner) return fail('Nobody owns this task yet. Assign an owner first.');
@@ -737,7 +751,7 @@ var TrackerCore = (function () {
         channel = t ? t.team : null;
         break;
       case 'done':
-        text = '✅ ' + byName + ' completed ' + title;
+        text = '✅ ' + byName + ' completed ' + title + (ev.note ? ': “' + clip(ev.note, 300) + '”' : '');
         channel = t ? t.team : null;
         // DM only people outside the team (e.g. whoever requested it); the team sees the channel post
         dm = dm.filter(function (id) { var p = person(state, id); return p && t && !has(p.teams, t.team); });

@@ -106,7 +106,7 @@ You need a UChicago Google account. Ideally use a **shared group account** (for 
 1. **Create the Apps Script project.** Go to <https://script.google.com> → *New project*, and name it "AI Safety Tracker".
 2. **Add the files** from `tracker/apps-script/`:
    - Replace the default `Code.gs` contents with `Code.gs`.
-   - *Files → + → Script*, named `Core`, with the contents of `Core.gs`. Do the same for `Seed` with `Seed.gs`.
+   - *Files → + → Script*, named `Core`, with the contents of `Core.gs`. Do the same for `Seed` with `Seed.gs`, and for `Slack` with `Slack.gs`.
    - *Files → + → HTML*, named `Index`, with the contents of `Index.html`.
    - *Project Settings → "Show appsscript.json manifest file in editor"*, then replace `appsscript.json` with ours.
 
@@ -173,6 +173,10 @@ oauth_config:
       - users:read
       - users:read.email
       - im:write
+      - channels:history
+      - groups:history
+      - reactions:read
+      - reactions:write
 settings:
   org_deploy_enabled: false
   socket_mode_enabled: false
@@ -186,10 +190,20 @@ The app is called "AI Safety Tracker", but the bot's **display name** is "Tracke
 
 What gets sent:
 
-- **DMs** when you're assigned a task or step, @mentioned, nudged, or asked for help, and when someone resolves your help request or comments on your task.
-- **Team channel posts** when a task is blocked, completed, or checked in as at risk or off track.
+- **DMs** when you're assigned a task or step, @mentioned, nudged, or asked for help, and when someone resolves your help request or comments on your task. DMs are **bundled** (updates within ~2 minutes arrive as one message) and **held during quiet hours** (`QUIET_HOURS`, default 10pm–8am Chicago). Each person can choose *everything*, *important only*, *daily digest only* or *off* in Settings → Edit profile.
+- **Team channel posts** when a task is blocked or checked in as at risk or off track. Posts about the same task go in one thread.
+- **"Done" posts** (✅ … finished …, with the completion note if one was added) go to a shared wins channel. Set it under Settings → Integrations; if none is set, they go to the team channel. They go out ~2 minutes after completion, so a note added right afterwards is included.
 - **8am daily DM** with your overdue, due-today and due-soon tasks, help requests waiting on you, and tasks that need a check-in. Plus a daily team digest of overdue, blocked, unowned and stale tasks (quiet days are skipped).
 - **Monday 9am summary** for exec, posted to the Exec team's channel.
+
+**Turning Slack messages into tasks.** In Settings → Teams → Edit, turn on **Watch this channel for to-dos** for any team channel, and type `/invite @Tracker` in that channel. The bot can only read channels it has been invited to. Then:
+
+- React **📌** to any message, or start a message with **@Tracker**. The bot replies **in that message's thread** with a draft task (title, team, owner, due date) and adds ✅ and ❌ reactions.
+- With `ANTHROPIC_API_KEY` set (a Claude API key from console.anthropic.com, added in Script properties), Claude also spots likely to-dos on its own, up to 5 per channel per day. It writes the draft, and it reads replies in the thread ("Grace, by next Friday") to fill in details. The draft message is updated in place, not reposted.
+- **✅** adds the task, created as the person who reacted, with their permissions, a link to the Slack thread and the original message in the notes. **❌** deletes the draft. Untouched drafts disappear after 3 days.
+- Claude sees each message in a watched channel, its thread replies, and the roster's names and titles (no emails). Requests use `claude-opus-5-5` at low effort, with server-side refusal fallbacks enabled. Set `CLAUDE_MODEL` to use a different model.
+
+A worker checks Slack every minute (`slackWorker`, installed by `installTriggers`), so expect up to a minute's delay. Adding the 4 history and reaction permissions to an existing app: paste the updated manifest under *App Manifest*, then click **Reinstall to Workspace**. The token stays the same.
 
 People are matched to Slack by email. If someone's Slack email differs, they can add their Slack member ID in their profile. Prefer something simpler? Set `SLACK_WEBHOOK_URL` (an [incoming webhook](https://api.slack.com/messaging/webhooks)) instead of the bot token, and everything goes to one channel with names in the text.
 
@@ -209,7 +223,11 @@ People are matched to Slack by email. If someone's Slack email differs, they can
 | `ALLOWED_DOMAIN` | `uchicago.edu` | only these accounts get in |
 | `JOIN_MODE` | `open` | `open`: anyone in the domain can add themselves as a member. `closed`: only people on the roster. |
 | `SLACK_BOT_TOKEN` | – | turns on Slack DMs and channel posts |
-| `SLACK_WEBHOOK_URL` | – | alternative single-channel Slack |
+| `SLACK_WEBHOOK_URL` | – | alternative single-channel Slack (no batching, threads or to-do capture) |
+| `SLACK_WINS_CHANNEL` | – | channel ID for "done" posts. Set it from Settings → Integrations. |
+| `QUIET_HOURS` | `22-8` | no Slack DMs during these hours (Chicago time). They're held until the end of quiet hours. |
+| `ANTHROPIC_API_KEY` | – | lets the Slack bot use Claude to spot to-dos and read thread replies |
+| `CLAUDE_MODEL` | `claude-opus-5-5` | model the Slack bot uses |
 | `APP_URL` | – | the web app's `/exec` link. Set it so links in Slack, Claude results and "Copy link" work for everyone. |
 | `CLAUDE_FOLDER_ID` | set by `setupClaudeBridge` | the Drive folder Claude writes requests to |
 | `DIGEST_HOUR` | `8` | daily digest hour (Chicago time). Re-run `installTriggers` after changing it. |
@@ -243,7 +261,7 @@ python3 scripts/build-tracker.py
 clasp push
 ```
 
-Then go to *Deploy → Manage deployments → Edit → Version: New version*. The URL stays the same. `Index.html`, `Core.gs` and `Seed.gs` in `apps-script/` are generated: edit the sources, not them.
+Then go to *Deploy → Manage deployments → Edit → Version: New version*. The URL stays the same. `Index.html`, `Core.gs` and `Seed.gs` in `apps-script/` are generated: edit the sources, not them. `Code.gs`, `Slack.gs` and `appsscript.json` are edited directly.
 
 ## How it works, and its limits
 
