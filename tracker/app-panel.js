@@ -131,7 +131,8 @@
   function activityText(e) {
     switch (e.action) {
       case 'created': return 'created this task';
-      case 'status': return 'moved this to ' + App.statusPill(e.value);
+      case 'status': return 'moved this to ' + App.statusPill(e.value) + (e.text ? ': “' + esc(e.text) + '”' : '');
+      case 'doneNote': return 'added a completion note: “' + esc(e.text || '') + '”';
       case 'owner': return e.value ? 'made <b>' + esc(App.pname(e.value)) + '</b> the owner' : 'removed the owner';
       case 'due': return e.value ? 'changed the due date to <b>' + esc(App.fmtDate(e.value, { absolute: true })) + '</b>' + (e.from ? ' (was ' + esc(App.fmtDate(e.from, { absolute: true })) + ')' : '') : 'removed the due date';
       case 'collaborators': return 'added ' + esc((e.value || []).map(App.pname).join(', ')) + ' as collaborator' + ((e.value || []).length > 1 ? 's' : '');
@@ -166,9 +167,46 @@
     var t = C.task(st(), el.dataset.id);
     if (!t) return;
     var wasDone = C.isDone(t);
-    if (upd(t.id, { status: wasDone ? 'doing' : 'done' })) {
-      if (!wasDone) App.toast('Completed “' + t.title + '”', { icon: '🎉', action: { label: 'Undo', fn: function () { upd(t.id, { status: 'doing' }); } } });
-    }
+    // the big "Mark complete" button asks for an optional note; the list checkboxes stay one click
+    if (!wasDone && el.classList.contains('done-btn')) { App.openCompleteModal(t.id); return; }
+    if (upd(t.id, { status: wasDone ? 'doing' : 'done' }) && !wasDone) App.completedToast(t);
+  };
+  App.completedToast = function (t) {
+    App.toast('Completed “' + t.title + '”. Click its circle again to undo.', { icon: '🎉', timeout: 7000, action: { label: 'Add a note', fn: function () { App.openDoneNoteModal(t.id); } } });
+  };
+  function noteModal(o) {
+    App.modal({
+      title: o.title,
+      body: '<p class="hint" style="margin:0 0 8px">' + o.hint + '</p><textarea id="dn-note" class="textarea" style="min-height:90px" placeholder="e.g. Room 140 confirmed, 52 RSVPs. Recap photos in the Drive folder."></textarea>',
+      foot: '<button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn ' + (o.primaryOk ? 'ok' : 'primary') + '" id="dn-go">' + icon('check', 14) + esc(o.ok) + '</button>',
+      onMount: function (el, api) {
+        var ta = el.querySelector('#dn-note');
+        function go() { if (o.submit(ta.value.trim()) !== false) api.close(); }
+        el.querySelector('#dn-go').onclick = go;
+        ta.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); go(); } });
+      }
+    });
+  }
+  App.openCompleteModal = function (taskId) {
+    var t = C.task(st(), taskId);
+    noteModal({
+      title: 'Mark complete', ok: 'Complete', primaryOk: true,
+      hint: 'What got done? <span class="muted">Optional. It goes in the task’s history and in the Slack “done” message. Press Enter to finish.</span>',
+      submit: function (note) {
+        if (!App.dispatch({ type: 'updateTask', id: t.id, patch: { status: 'done' }, note: note })) return false;
+        App.toast('Completed “' + t.title + '” 🎉');
+      }
+    });
+  };
+  App.openDoneNoteModal = function (taskId) {
+    noteModal({
+      title: 'Add a completion note', ok: 'Save note',
+      hint: 'What got done? Added within a couple of minutes, it’s included in the Slack “done” message.',
+      submit: function (note) {
+        if (!note) return false;
+        return App.dispatch({ type: 'completionNote', taskId: taskId, note: note }) ? undefined : false;
+      }
+    });
   };
   A.takeTask = function (el) {
     var t = C.task(st(), el.dataset.id);
@@ -613,14 +651,17 @@
         var dis = (self && !isExec) || (lockedTeams && lockedTeams.indexOf(t.id) === -1);
         return '<label class="filter-btn" style="cursor:pointer"><input type="checkbox" value="' + esc(t.id) + '"' + (C.has(pteams, t.id) ? ' checked' : '') + (dis ? ' disabled' : '') + ' style="margin:0"> <span class="team-dot" style="background:' + esc(t.color) + '"></span>' + esc(t.name) + '</label>';
       }).join('') + '</div></div>' +
-      '<div><label class="field-label" for="pp-slack">Slack member ID <span class="muted">(optional)</span></label><input id="pp-slack" class="input" placeholder="U01ABCDEF" value="' + esc(p ? p.slackId || '' : '') + '"><div class="hint" style="margin-top:3px">Only needed if their Slack email differs from their UChicago email. Slack → profile → ⋯ → Copy member ID.</div></div></div>';
+      '<div><label class="field-label" for="pp-slack">Slack member ID <span class="muted">(optional)</span></label><input id="pp-slack" class="input" placeholder="U01ABCDEF" value="' + esc(p ? p.slackId || '' : '') + '"><div class="hint" style="margin-top:3px">Only needed if their Slack email differs from their UChicago email. Slack → profile → ⋯ → Copy member ID.</div></div>' +
+      '<div><label class="field-label" for="pp-notify">Slack notifications</label><select id="pp-notify" class="select">' +
+      [['all', 'Everything: assignments, mentions, help, nudges, comments and changes'], ['important', 'Important only: assigned to me, @mentions, help requests, nudges'], ['digest', 'Just the 8am daily digest'], ['off', 'Off: nothing from the tracker in Slack']].map(function (o) { return opt(o[0], o[1], (p && p.slackNotify || 'all') === o[0]); }).join('') +
+      '</select><div class="hint" style="margin-top:3px">DMs are bundled every couple of minutes, so a burst of updates arrives as one message.</div></div></div>';
     var canRemove = p && !self && (isExec || (me.role === 'lead' && C.canEditPerson(st(), me.id, p, {})));
     App.modal({
       title: p ? (self ? 'Your profile' : 'Edit ' + p.name) : 'Add person', body: body,
       foot: (canRemove ? '<button type="button" class="btn danger" id="pp-del">' + icon('trash', 14) + 'Remove from roster</button>' : '') + '<span class="spacer"></span><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="pp-go">Save</button>',
       onMount: function (el, api) {
         el.querySelector('#pp-go').onclick = function () {
-          var item = { name: el.querySelector('#pp-name').value.trim(), title: el.querySelector('#pp-title').value.trim(), slackId: el.querySelector('#pp-slack').value.trim() };
+          var item = { name: el.querySelector('#pp-name').value.trim(), title: el.querySelector('#pp-title').value.trim(), slackId: el.querySelector('#pp-slack').value.trim(), slackNotify: el.querySelector('#pp-notify').value };
           if (!item.name) { App.toast('Name is required.', { type: 'err' }); return; }
           if (p) item.id = p.id;
           if (!(self && !isExec)) {
@@ -702,7 +743,8 @@
     var body = '<div class="stack"><div class="grid-2"><div><label class="field-label" for="tm-name">Team name</label><input id="tm-name" class="input" value="' + esc(t ? t.name : '') + '"></div><div><label class="field-label" for="tm-color">Color</label><input id="tm-color" type="color" class="input" style="height:38px;padding:3px" value="' + esc(t ? t.color : '#64748b') + '"></div></div>' +
       '<div><label class="field-label" for="tm-desc">What this team does</label><textarea id="tm-desc" class="textarea">' + esc(t ? t.description || '' : '') + '</textarea></div>' +
       '<div class="grid-2"><div><label class="field-label" for="tm-slack">Slack channel ID</label><input id="tm-slack" class="input" placeholder="C0123ABCD" value="' + esc(t ? t.slackChannel || '' : '') + '"><div class="hint" style="margin-top:3px">In Slack: open the channel → name → bottom of the About tab. For a private channel, also type <code>/invite @Tracker</code> there (or channel name → Integrations → Add an App).</div></div>' +
-      '<div><label class="field-label" for="tm-drive">Team Drive folder link</label><input id="tm-drive" class="input" placeholder="https://drive.google.com/drive/folders/…" value="' + esc(t ? t.driveFolderUrl || '' : '') + '"><div class="hint" style="margin-top:3px">New task folders for this team are created inside it.</div></div></div></div>';
+      '<div><label class="field-label" for="tm-drive">Team Drive folder link</label><input id="tm-drive" class="input" placeholder="https://drive.google.com/drive/folders/…" value="' + esc(t ? t.driveFolderUrl || '' : '') + '"><div class="hint" style="margin-top:3px">New task folders for this team are created inside it.</div></div></div>' +
+      '<label class="row" style="gap:8px;font-size:13px;align-items:flex-start"><input type="checkbox" id="tm-watch"' + (t && t.slackWatch ? ' checked' : '') + ' style="margin-top:3px"><span><b>Let people add tasks from this channel.</b> Mention <b>@Tracker</b> in a message or its thread, or react <b>📥</b> to a message, and the bot drafts a task in that thread. Type <code>/invite @Tracker</code> in the channel so the bot can read it.</span></label></div>';
     App.modal({
       title: t ? 'Edit ' + t.name : 'Add team', body: body,
       foot: (t ? '<button type="button" class="btn danger" id="tm-del">' + icon('trash', 14) + 'Remove team</button>' : '') + '<span class="spacer"></span><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="tm-go">Save</button>',
@@ -712,7 +754,7 @@
           if (!name) { App.toast('Name is required.', { type: 'err' }); return; }
           var drive = el.querySelector('#tm-drive').value.trim();
           if (drive && !C.isHttpUrl(drive)) { App.toast('Drive folder should be a link.', { type: 'err' }); return; }
-          var item = { name: name, color: el.querySelector('#tm-color').value, description: el.querySelector('#tm-desc').value.trim(), slackChannel: el.querySelector('#tm-slack').value.trim(), driveFolderUrl: drive };
+          var item = { name: name, color: el.querySelector('#tm-color').value, description: el.querySelector('#tm-desc').value.trim(), slackChannel: el.querySelector('#tm-slack').value.trim(), driveFolderUrl: drive, slackWatch: el.querySelector('#tm-watch').checked };
           item.id = t ? t.id : name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || C.uid('team');
           if (!t && C.team(st(), item.id)) item.id = C.uid('team');
           if (App.dispatch({ type: 'upsert', coll: 'teams', item: item })) api.close();

@@ -681,7 +681,7 @@
         var status = col.dataset.dropStatus;
         App.dispatch({ type: 'updateTask', id: t.id, patch: { status: status } });
         if (status === 'blocked' && !C.openHelp(t).length) App.toast('Moved to Blocked. Who can unblock it?', { action: { label: 'Ask for help', fn: function () { App.openHelpModal(t.id); } } });
-        if (status === 'done') App.toast('Completed “' + t.title + '”', { icon: '🎉' });
+        if (status === 'done') App.completedToast(t);
       } else App.render();
     } else {
       var row = e.target.closest('[data-step-id]');

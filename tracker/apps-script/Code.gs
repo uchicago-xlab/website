@@ -19,6 +19,11 @@
                         "closed": only people an exec/lead has added (by email) can get in
      SLACK_BOT_TOKEN    xoxb-... token of your Slack app (recommended: DMs + channels)
      SLACK_WEBHOOK_URL  alternative: one incoming webhook (everything goes to one channel)
+     SLACK_WINS_CHANNEL channel ID for "task completed" posts (set in Settings); default: team channel
+     SLACK_EXTRA_CHANNELS  shared channels (not one team's) where people can add tasks; set in Settings
+     QUIET_HOURS        optional: hold Slack DMs during these Chicago hours, e.g. "22-8" (off by default)
+     ANTHROPIC_API_KEY  lets the Slack bot use Claude to write task drafts and read thread replies
+     CLAUDE_MODEL       optional model override for the Slack bot (default claude-opus-5-5)
      DIGEST_HOUR        hour (0-23, Chicago time) for the daily digest; default 8
      APP_URL            the web app's /exec link (Deploy -> Manage deployments). Set it: Google
                         often reports the editor-only /dev link, which breaks links for others.
@@ -268,6 +273,7 @@ function taskLink_(taskId) { return appUrl_() + (taskId ? '?task=' + encodeURICo
 function notify_(state, events) {
   var cfg = slackCfg_();
   if (!cfg || !events || !events.length) return;
+  if (cfg.token) { slackEnqueue_(state, events); return; } // batched, quiet-hours aware: see Slack.gs
   events.forEach(function (ev) {
     var d = TrackerCore.describeEvent(state, ev);
     if (!d) return;
@@ -482,9 +488,9 @@ function setFeedbackStatus(id, status) {
   sh.getRange(idx + 2, 3).setValues([[status]]);
   return { ok: true };
 }
-function requireExec_() {
+function requireExec_(what) {
   var me = TrackerCore.personByEmail({ people: readCollection_('people') }, currentEmail_());
-  if (!me || me.role !== 'exec') throw new Error('Only exec members can see the feedback log.');
+  if (!me || me.role !== 'exec') throw new Error('Only exec members can ' + (what || 'see the feedback log') + '.');
   return me;
 }
 
@@ -501,6 +507,7 @@ function dailyDigest() {
   }
   if (cfg.token) {
     TrackerCore.activePeople(state).forEach(function (p) {
+      if (p.slackNotify === 'off') return;
       var d = TrackerCore.personDigest(state, p.id, today);
       var parts = [];
       if (d.overdue.length) parts.push('*Overdue*\n' + d.overdue.map(line).join('\n'));
@@ -972,8 +979,9 @@ function setup_(withSamples) {
 /** (Re)installs the daily digest and Monday summary triggers. */
 function installTriggers() {
   ScriptApp.getProjectTriggers().forEach(function (t) {
-    if (['dailyDigest', 'weeklySummary', 'processClaudeInbox'].indexOf(t.getHandlerFunction()) !== -1) ScriptApp.deleteTrigger(t);
+    if (['dailyDigest', 'weeklySummary', 'processClaudeInbox', 'slackWorker'].indexOf(t.getHandlerFunction()) !== -1) ScriptApp.deleteTrigger(t);
   });
+  ScriptApp.newTrigger('slackWorker').timeBased().everyMinutes(1).create(); // exits at once when Slack isn't set up
   if (PROPS.getProperty('CLAUDE_FOLDER_ID')) ScriptApp.newTrigger('processClaudeInbox').timeBased().everyMinutes(1).create();
   var hour = parseInt(PROPS.getProperty('DIGEST_HOUR') || '8', 10);
   ScriptApp.newTrigger('dailyDigest').timeBased().everyDays(1).atHour(hour).inTimezone('America/Chicago').create();
@@ -1083,6 +1091,7 @@ function serverTime_() { return new Date(Date.now() - 30000).toISOString(); }
 function integrations_(me) {
   var cfg = slackCfg_();
   var out = { slack: cfg ? (cfg.token ? 'bot' : 'webhook') : '', drive: true, driveRootUrl: '', sheetUrl: '' };
+  out.slackInfo = { wins: PROPS.getProperty('SLACK_WINS_CHANNEL') || '', claude: !!PROPS.getProperty('ANTHROPIC_API_KEY'), quietHours: PROPS.getProperty('QUIET_HOURS') || '', extraChannels: slackExtraChannels_() };
   out.feedback = { email: !!PROPS.getProperty('FEEDBACK_EMAIL'), slack: !!cfg, github: !!(PROPS.getProperty('GITHUB_TOKEN') && PROPS.getProperty('GITHUB_REPO')) };
   var folderId = PROPS.getProperty('DRIVE_FOLDER_ID');
   if (folderId) out.driveRootUrl = 'https://drive.google.com/drive/folders/' + folderId;

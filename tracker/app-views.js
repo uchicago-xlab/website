@@ -670,6 +670,55 @@
   };
 
   /* ======================= Settings ======================= */
+  function slackBotSettings(I, isExec) {
+    var si = I.slackInfo || {};
+    var extras = si.extraChannels || [];
+    var watching = liveTeams().filter(function (t) { return t.slackWatch && t.slackChannel; }).map(function (t) { return '#' + t.name.toLowerCase(); })
+      .concat(extras.map(function (x) { return '#' + x.label; }));
+    var teamName = function (id) { var t = C.team(st(), id); return t ? t.name : id; };
+    return '<div class="slack-settings">' +
+      '<div class="hint"><b>Channels where people can add tasks:</b> ' + (watching.length ? esc(watching.join(', ')) : 'none yet. Turn it on per team in Teams → Edit, or add other channels below.') + '</div>' +
+      (isExec ? '<div class="extra-ch"><div class="field-label" style="margin:6px 0 4px">Other channels <span class="muted" style="font-weight:400">(shared channels that aren’t one team’s, e.g. #general)</span></div>' +
+        extras.map(function (x, i) { return '<div class="row" style="gap:8px;font-size:13px;padding:3px 0"><b>#' + esc(x.label) + '</b><span class="muted">' + esc(x.channel) + ' · tasks default to ' + esc(teamName(x.team)) + '</span><span style="flex:1"></span><button type="button" class="btn sm ghost" data-act="removeExtraChannel" data-i="' + i + '">Remove</button></div>'; }).join('') +
+        '<div class="row wrap-row" style="gap:6px;margin-top:4px"><input id="xc-name" class="input" style="max-width:130px;padding:5px 8px;font-size:13px" placeholder="general"><input id="xc-id" class="input" style="max-width:140px;padding:5px 8px;font-size:13px" placeholder="Channel ID (C…)"><select id="xc-team" class="select" style="width:auto;padding:4px 8px;font-size:13px">' + liveTeams().map(function (t) { return '<option value="' + esc(t.id) + '">Default: ' + esc(t.name) + '</option>'; }).join('') + '</select><button type="button" class="btn sm" data-act="addExtraChannel">' + icon('plus', 12) + 'Add channel</button></div>' +
+        '<div class="hint" style="margin-top:3px">Find the channel ID in Slack: click the channel name → it’s at the bottom of the About tab. Then type <code>/invite @Tracker</code> in that channel. Claude files each task under the team it’s clearly about, otherwise the default; people can change it in the thread.</div></div>' : '') +
+      '<div class="hint"><b>Adding tasks from Slack:</b> mention <b>@Tracker</b> in a message or its thread, or react <b>📥</b> to a message.</div>' +
+      '<div class="hint"><b>Claude:</b> ' + (si.claude ? 'on. It writes the task draft and reads answers in the thread.' : 'off. The message text becomes the draft title; add <code>ANTHROPIC_API_KEY</code> in Apps Script to let Claude write drafts and read replies.') + '</div>' +
+      (si.quietHours ? '<div class="hint"><b>Quiet hours:</b> no DMs ' + esc(si.quietHours) + ' (Chicago time).</div>' : '') +
+      (isExec ? '<div class="row" style="gap:6px;margin:8px 0 4px"><label class="field-label" for="wins-ch" style="margin:0;white-space:nowrap">“Done” posts channel</label><input id="wins-ch" class="input" style="max-width:170px;padding:5px 8px;font-size:13px" placeholder="C0123ABCD" value="' + esc(si.wins || '') + '"><button type="button" class="btn sm" data-act="saveWins">Save</button></div><div class="hint" style="margin-bottom:8px">A shared #wins channel for “✅ … finished …” posts. Leave empty to post them in each team’s channel.</div>' : (si.wins ? '<div class="hint"><b>Done posts</b> go to the shared wins channel.</div>' : '')) +
+      '</div>';
+  }
+  function saveExtras(list, msg) {
+    App.server('saveSlackSettings', { extraChannels: list }).then(function (res) {
+      if (res && res.error) { App.toast(res.error, { type: 'err' }); return; }
+      if (res && res.integrations) App.S.integrations = res.integrations;
+      App.render();
+      App.toast(msg);
+    }).catch(function (e) { App.toast(e.message || String(e), { type: 'err' }); });
+  }
+  App.actions.addExtraChannel = function () {
+    var name = (document.getElementById('xc-name').value || '').trim().replace(/^#/, '');
+    var id = (document.getElementById('xc-id').value || '').trim();
+    var team = document.getElementById('xc-team').value;
+    if (!id) { App.toast('Paste the channel ID (Slack: channel name → About → bottom).', { type: 'err' }); return; }
+    var list = ((App.S.integrations.slackInfo || {}).extraChannels || []).slice();
+    list.push({ channel: id, label: name || id, team: team });
+    saveExtras(list, 'Added #' + (name || id) + '. Type /invite @Tracker in that channel.');
+  };
+  App.actions.removeExtraChannel = function (el) {
+    var list = ((App.S.integrations.slackInfo || {}).extraChannels || []).slice();
+    var gone = list.splice(+el.dataset.i, 1)[0];
+    saveExtras(list, 'Removed #' + (gone ? gone.label : 'channel') + '.');
+  };
+  App.actions.saveWins = function () {
+    var v = (document.getElementById('wins-ch') || {}).value || '';
+    App.server('saveSlackSettings', { winsChannel: v.trim() }).then(function (res) {
+      if (res && res.error) { App.toast(res.error, { type: 'err' }); return; }
+      if (res && res.integrations) App.S.integrations = res.integrations;
+      App.render();
+      App.toast(v.trim() ? 'Done posts will go to that channel. Invite @Tracker there if it’s private.' : 'Done posts will go to each team’s channel.');
+    }).catch(function (e) { App.toast(e.message || String(e), { type: 'err' }); });
+  };
   V.settings = function () {
     var m = me(), isExec = C.isExec(m), canPeople = C.canManagePeople(st(), m.id);
     var I = App.S.integrations;
@@ -683,6 +732,7 @@
     html += '<div class="section-title" style="margin-top:22px">Integrations</div><div class="grid-2">';
     html += '<div class="card int-card"><div class="int-head"><div class="int-logo" style="background:#4a154b">#</div><div style="flex:1"><b>Slack</b><div class="hint">Notifications, nudges and daily digests</div></div>' + (I.slack ? '<span class="status-tag on">Connected (' + (I.slack === 'bot' ? 'bot: DMs + channels' : 'webhook: one channel') + ')</span>' : '<span class="status-tag off">Not connected</span>') + '</div>' +
       '<ul class="hint" style="padding-left:18px;margin:6px 0 10px"><li>DMs someone when they’re assigned a task or a step, @mentioned, nudged, or asked for help</li><li>Posts to the team channel when a task is blocked, finished, or posted as off track</li><li>8am daily DM: your overdue and due-soon tasks; daily team digest of overdue, blocked and stale tasks</li><li>Monday summary for exec</li></ul>' +
+      (App.S.mode === 'live' && I.slack === 'bot' ? slackBotSettings(I, isExec) : '') +
       (App.S.mode === 'live' ? (I.slack ? '<button type="button" class="btn sm" data-act="slackTest">' + icon('send', 12) + 'Send a test message</button>' : '<div class="hint">An exec member needs to add a Slack token in Apps Script (see <b>tracker/README.md</b> → “Connect Slack”).</div>') : '<div class="hint">In demo mode, notifications appear as purple 💬 toasts showing what Slack would send. Deploy with Google Apps Script to turn them on (see <b>tracker/README.md</b>).</div>') + '</div>';
     html += '<div class="card int-card"><div class="int-head"><div class="int-logo" style="background:#1a73e8">G</div><div style="flex:1"><b>Google Drive &amp; Sheets</b><div class="hint">Data storage, sign-in and shared docs</div></div>' + (App.S.mode === 'live' ? '<span class="status-tag on">Connected</span>' : '<span class="status-tag off">Demo</span>') + '</div>' +
       '<ul class="hint" style="padding-left:18px;margin:6px 0 10px"><li>Everyone signs in with their UChicago Google account, so every change is tied to a real person</li><li>Tasks are stored in a Google Sheet you own: easy to export, audit, or back up</li><li>One click creates a Doc / Sheet / Slides / folder inside the task’s shared Drive folder and attaches it</li><li>Paste any Drive link and the tracker picks up its real file name</li></ul>' +
