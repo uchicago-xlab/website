@@ -141,7 +141,7 @@ You need a UChicago Google account. Ideally use a **shared group account** (for 
    - installs the daily and weekly Slack triggers
 
    The links appear in the execution log.
-4. **Deploy.** *Deploy → New deployment → Web app*: **Execute as: Me**, **Who has access: Anyone within University of Chicago**. Copy the web app URL. That is the tracker.
+4. **Deploy.** *Deploy → New deployment → Web app*: **Execute as: Me**, **Who has access: Anyone within University of Chicago**. Copy the web app URL. That is the tracker. Then add it as a script property named **`APP_URL`** (*Project Settings → Script properties*). Otherwise Google may hand out the editor-only `/dev` link in Slack messages and "Copy link".
 5. **Load the roster.** Open the URL, go to *Settings → People → Import roster*, and paste one line per person: `Name, email, role, teams, title` (role is `exec`, `lead` or `member`; separate several teams with `;`). Tick "remove the sample people".
    > I couldn't reach uchicagoaisafety.com/leadership from the build environment, so the roster ships with **placeholder names**. Copy the real leadership list into the import box. Emails are what connect people to their Google sign-in and their Slack account.
 6. **Share the link.** Pin it in Slack and in each team channel's bookmarks. Anyone else at UChicago who opens it can add themselves as a member (set `JOIN_MODE` to `closed` to allow only people you've imported).
@@ -180,6 +180,7 @@ People are matched to Slack by email. If someone's Slack email differs, they can
 | `JOIN_MODE` | `open` | `open`: anyone in the domain can add themselves as a member. `closed`: only people on the roster. |
 | `SLACK_BOT_TOKEN` | – | turns on Slack DMs and channel posts |
 | `SLACK_WEBHOOK_URL` | – | alternative single-channel Slack |
+| `APP_URL` | – | the web app's `/exec` link. Set it so links in Slack, Claude results and "Copy link" work for everyone. |
 | `CLAUDE_FOLDER_ID` | set by `setupClaudeBridge` | the Drive folder Claude writes requests to |
 | `DIGEST_HOUR` | `8` | daily digest hour (Chicago time). Re-run `installTriggers` after changing it. |
 | `FEEDBACK_EMAIL` | the deploying account | who receives Feedback-button reports (comma-separated) |

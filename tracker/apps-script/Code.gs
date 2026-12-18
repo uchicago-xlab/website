@@ -20,6 +20,8 @@
      SLACK_BOT_TOKEN    xoxb-... token of your Slack app (recommended: DMs + channels)
      SLACK_WEBHOOK_URL  alternative: one incoming webhook (everything goes to one channel)
      DIGEST_HOUR        hour (0-23, Chicago time) for the daily digest; default 8
+     APP_URL            the web app's /exec link (Deploy -> Manage deployments). Set it: Google
+                        often reports the editor-only /dev link, which breaks links for others.
      CLAUDE_FOLDER_ID   created by setupClaudeBridge(): the Drive folder Claude writes requests to
      FEEDBACK_EMAIL     who gets Feedback-button submissions (comma-separated); setup()
                         sets it to the deploying account
@@ -1069,7 +1071,13 @@ function currentEmail_() {
   return email;
 }
 function joinMode_() { return (PROPS.getProperty('JOIN_MODE') || 'open').toLowerCase(); }
-function appUrl_() { try { return ScriptApp.getService().getUrl() || ''; } catch (e) { return ''; } }
+// Google often reports the editor-only /dev link here, so set APP_URL to the /exec link from
+// Deploy -> Manage deployments; links in Slack, results and "Copy link" then work for everyone.
+function appUrl_() {
+  var fixed = PROPS.getProperty('APP_URL');
+  if (fixed) return fixed.trim();
+  try { return ScriptApp.getService().getUrl() || ''; } catch (e) { return ''; }
+}
 // a little behind real time, so a poll never skips a write that landed while it was reading
 function serverTime_() { return new Date(Date.now() - 30000).toISOString(); }
 function integrations_(me) {
