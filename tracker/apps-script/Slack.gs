@@ -3,8 +3,8 @@
 
    Outbox (instead of sending every notification the moment it happens):
      - DMs wait ~2 minutes and are combined per person, so five assignments
-       become one message. Nothing is DMed during quiet hours (QUIET_HOURS,
-       default 22-8 Chicago time); those wait until the morning.
+       become one message. Optional quiet hours (QUIET_HOURS, e.g. "22-8"
+       Chicago time) hold DMs until morning; off unless set.
      - Each person picks a level in their profile: all, important (assigned,
        step assigned, help, @mention, nudge), digest only, or off.
      - Channel posts about the same task go in one thread per task.
@@ -13,10 +13,12 @@
        completion note added right after can be included.
 
    Capture, in channels whose team has "watch this channel" on:
-     - The bot drafts a task in the message's thread when someone reacts 📌,
-       when a message @mentions the bot, or (with ANTHROPIC_API_KEY set) when
-       Claude judges a new message to be a to-do (at most a few a day per channel).
-     - People answer its questions in the thread; Claude updates the draft.
+     - Only when asked: someone reacts 📥 (inbox tray) to a message, writes a
+       message that @mentions the bot, or replies in a message's thread with
+       an @mention of the bot. The bot then drafts a task in that thread.
+     - With ANTHROPIC_API_KEY set, Claude writes the draft and reads people's
+       answers in the thread to fill in details; without it the message text
+       becomes the title.
      - ✅ on the draft adds the task, created as the person who reacted (with
        their tracker permissions); ❌ removes the draft.
 
@@ -32,7 +34,6 @@ var THREADS_HEAD = ['taskId', 'channel', 'ts'];
 var IMPORTANT_EVENTS = ['assigned', 'stepAssigned', 'help', 'mention', 'nudge'];
 var DM_BATCH_MS = 2 * 60 * 1000;
 var DONE_DELAY_MS = 2 * 60 * 1000;
-var SUGGESTIONS_PER_CHANNEL_PER_DAY = 5;
 var MAX_NEW_MESSAGES_PER_RUN = 15;
 var PENDING_TTL_MS = 3 * 86400000;
 
@@ -77,7 +78,7 @@ function chicagoMinutes_(d) {
 }
 /** If `now` is inside quiet hours, the time they end (ms); otherwise 0. */
 function quietUntil_(now) {
-  var q = String(PROPS.getProperty('QUIET_HOURS') || '22-8').split('-');
+  var q = String(PROPS.getProperty('QUIET_HOURS') || '').split('-');
   var start = (+q[0] || 0) * 60, end = (+q[1] || 0) * 60;
   if (start === end) return 0;
   var m = chicagoMinutes_(now);
@@ -232,21 +233,30 @@ function captureFromSlack_() {
     if (!res || !res.ok) { console.warn('Slack history for ' + team.name + ' failed: ' + (res && res.error) + (res && res.error === 'not_in_channel' ? ' (type /invite @Tracker in the channel)' : '')); return; }
     var cursorKey = 'SLACK_CURSOR_' + ch;
     var msgs = (res.messages || []).slice().sort(function (a, b) { return Number(a.ts) - Number(b.ts); });
-    var cursor = PROPS.getProperty(cursorKey);
-    if (!cursor) cursor = msgs.length ? msgs[msgs.length - 1].ts : String(nowS); // first run: don't comb through old messages
-    var newest = cursor, handled = 0;
+    // everything up to the start of the previous run has been looked at; first run: start from now
+    var cursor = PROPS.getProperty(cursorKey) || String(nowS);
+    var mentionTag = botId ? '<@' + botId + '>' : null;
+    var handled = 0, threadChecks = 0;
     msgs.forEach(function (m) {
-      if (Number(m.ts) > Number(newest)) newest = m.ts;
       if (handled >= MAX_NEW_MESSAGES_PER_RUN) return;
       if (m.subtype || m.bot_id || (botId && m.user === botId) || !m.text || known[ch + '|' + m.ts]) return;
-      var pinned = (m.reactions || []).some(function (r) { return r.name === 'pushpin' || r.name === 'round_pushpin'; });
-      var isNew = Number(m.ts) > Number(cursor);
-      if (!pinned && !isNew) return;
-      var mentioned = !!botId && m.text.indexOf('<@' + botId + '>') !== -1;
-      var explicit = pinned || mentioned;
-      if (!explicit && (!PROPS.getProperty('ANTHROPIC_API_KEY') || !underSuggestionCap_(ch))) return;
+      // 1. someone reacted 📥 (inbox tray) to the message
+      var tray = (m.reactions || []).some(function (r) { return r.name === 'inbox_tray'; });
+      // 2. a new message that @mentions the bot
+      var mentioned = !!mentionTag && Number(m.ts) > Number(cursor) && m.text.indexOf(mentionTag) !== -1;
+      // 3. a new reply in the message's thread that @mentions the bot ("@Tracker add this")
+      var context = [];
+      var threadAsk = false;
+      if (!tray && !mentioned && mentionTag && m.latest_reply && Number(m.latest_reply) > Number(cursor) && threadChecks < 10) {
+        threadChecks++;
+        var rep = slackApiGet_('conversations.replies', { channel: ch, ts: m.ts, limit: 100 });
+        var replies = rep && rep.ok ? (rep.messages || []).filter(function (x) { return x.ts !== m.ts && !x.bot_id && x.user !== botId && !x.subtype; }) : [];
+        threadAsk = replies.some(function (x) { return Number(x.ts) > Number(cursor) && String(x.text || '').indexOf(mentionTag) !== -1; });
+        if (threadAsk) context = replies;
+      }
+      if (!tray && !mentioned && !threadAsk) return;
       handled++;
-      var draft = draftFromSlack_(state, team, m, [], explicit, null);
+      var draft = draftFromSlack_(state, team, m, context, true, null);
       if (!draft) return;
       var bot = slackApi_('chat.postMessage', { channel: ch, thread_ts: m.ts, text: draftText_(state, draft), unfurl_links: false });
       if (!bot || !bot.ok) return;
@@ -254,19 +264,14 @@ function captureFromSlack_() {
       slackApi_('reactions.add', { channel: ch, timestamp: bot.ts, name: 'x' });
       appendRows_(pendingSh, PENDING_HEAD, [{ id: TrackerCore.uid('sp'), createdAt: new Date().toISOString(), channel: ch, msgTs: m.ts, botTs: bot.ts, status: 'pending', team: team.id, draft: JSON.stringify(draft), lastSeenTs: bot.ts, requestedBy: m.user || '', taskId: '' }]);
       known[ch + '|' + m.ts] = true;
-      if (!explicit) bumpSuggestionCap_(ch);
     });
-    PROPS.setProperty(cursorKey, String(newest));
+    PROPS.setProperty(cursorKey, String(nowS));
   });
 
   readRows_(pendingSh, PENDING_HEAD).filter(function (p) { return p.status === 'pending'; }).forEach(function (p) {
     try { handlePending_(state, p, pendingSh, botId); } catch (e) { console.warn('Slack draft ' + p.id + ': ' + e); }
   });
 }
-
-function suggestionCapKey_(ch) { return 'SLACK_CAP_' + ch + '_' + TrackerCore.todayKey(); }
-function underSuggestionCap_(ch) { return parseInt(PROPS.getProperty(suggestionCapKey_(ch)) || '0', 10) < SUGGESTIONS_PER_CHANNEL_PER_DAY; }
-function bumpSuggestionCap_(ch) { var k = suggestionCapKey_(ch); PROPS.setProperty(k, String(parseInt(PROPS.getProperty(k) || '0', 10) + 1)); }
 
 function handlePending_(state, p, sh, botId) {
   if (Date.now() - Date.parse(p.createdAt) > PENDING_TTL_MS) {
