@@ -196,7 +196,7 @@ What gets sent:
 - **8am daily DM** with your overdue, due-today and due-soon tasks, help requests waiting on you, and tasks that need a check-in. Plus a daily team digest of overdue, blocked, unowned and stale tasks (quiet days are skipped).
 - **Monday 9am summary** for exec, posted to the Exec team's channel.
 
-**Turning Slack messages into tasks.** In Settings → Teams → Edit, turn on **Let people add tasks from this channel** for any team channel, and type `/invite @Tracker` in that channel. The bot can only read channels it has been invited to. It only acts when asked:
+**Turning Slack messages into tasks.** In Settings → Teams → Edit, turn on **Let people add tasks from this channel** for any team channel, and type `/invite @Tracker` in that channel. The bot can only read channels it has been invited to. For shared channels that aren't one team's (e.g. #general, #leadership), add them under **Settings → Integrations → Other channels** with a default team. Claude files each task under the team it's clearly about, otherwise the default. The bot only acts when asked:
 
 - Mention **@Tracker** in a message, reply **@Tracker** in a message's thread, or react **📥** (inbox tray) to any message. The bot replies **in that message's thread** with a draft task (title, team, owner, due date) and adds ✅ and ❌ reactions.
 - With `ANTHROPIC_API_KEY` set (a Claude API key from console.anthropic.com, added in Script properties), Claude writes the draft and reads replies in the thread ("Grace, by next Friday") to fill in details. The draft message is updated in place, not reposted. Without a key, the message text becomes the title.
@@ -224,6 +224,7 @@ People are matched to Slack by email. If someone's Slack email differs, they can
 | `JOIN_MODE` | `open` | `open`: anyone in the domain can add themselves as a member. `closed`: only people on the roster. |
 | `SLACK_BOT_TOKEN` | – | turns on Slack DMs and channel posts |
 | `SLACK_WEBHOOK_URL` | – | alternative single-channel Slack (no batching, threads or to-do capture) |
+| `SLACK_EXTRA_CHANNELS` | – | shared channels where people can add tasks. Set it from Settings → Integrations → Other channels. |
 | `SLACK_WINS_CHANNEL` | – | channel ID for "done" posts. Set it from Settings → Integrations. |
 | `QUIET_HOURS` | off | optional, e.g. `22-8`: hold Slack DMs during these hours (Chicago time) |
 | `ANTHROPIC_API_KEY` | – | lets the Slack bot use Claude to write task drafts and read thread replies |
