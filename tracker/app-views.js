@@ -400,7 +400,7 @@
     var tabs = sc.tabs.map(function (v) {
       return '<button type="button" class="tab' + (v === view ? ' active' : '') + '" data-act="setView" data-key="' + esc(sc.key) + '" data-view="' + v + '">' + icon(labels[v][1], 14) + labels[v][0] + '</button>';
     }).join('');
-    var actions = '';
+    var actions = sc.person ? '' : '<button type="button" class="btn ghost" data-act="importTasks" data-defaults="' + esc(JSON.stringify(sc.defaults)) + '" title="Paste a list of tasks">' + icon('upload', 14) + '<span class="hide-sm">Import tasks</span></button>';
     if (sc.project && C.canEditProject(st(), App.S.meId, sc.project)) actions += '<button type="button" class="btn ghost" data-act="editProject" data-id="' + esc(sc.project.id) + '">' + icon('edit', 14) + 'Edit project</button>';
     var res = { title: sc.title, sub: sc.sub, tabs: tabs, actions: actions };
     if (view === 'overview') { res.content = teamOverview(sc.team); return res; }

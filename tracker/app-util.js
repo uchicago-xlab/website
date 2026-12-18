@@ -223,6 +223,7 @@ var App = window.App = window.App || {};
       if (hit) { out.owner = hit.id; return ' '; }
       var firsts = people.filter(function (p) { return p.name.toLowerCase().split(' ')[0] === a.toLowerCase(); });
       if (!firsts.length) firsts = people.filter(function (p) { return p.name.toLowerCase().indexOf(a.toLowerCase()) === 0; });
+      if (!firsts.length) firsts = people.filter(function (p) { return p.email && p.email.split('@')[0].indexOf(a.toLowerCase()) === 0; });
       if (firsts.length === 1) { out.owner = firsts[0].id; return ' ' + (b ? b + ' ' : ''); }
       return m;
     });

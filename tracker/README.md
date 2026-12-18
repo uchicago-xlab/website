@@ -30,6 +30,25 @@ The design is built around four habits. They're shown to everyone on first visit
 
 Anyone can **nudge** an owner (once every 12 hours per task) to ask for an update, and every change is logged with who made it.
 
+### Bulk import
+
+On any team or project page, click **Import tasks** (or search `/` → "import") and paste a list. A preview shows exactly what will be created, flags anything it couldn't understand, and lets you untick rows before you import. **Undo** in the confirmation removes the whole batch.
+
+- **One task per line**, using the quick-add shortcuts: `Book Ida Noyes @grace #events !high due jan 8`.
+- **More details after ` | `:** `project: …` (created if it doesn't exist yet), `checklist: …` (its steps are added, dated from the due date), `start: …`, `status: …`, `notes: …`.
+- **Steps:** indent a line under a task, or start it with `-`. Steps take `@owner` and `due …` too.
+- **From a spreadsheet:** copy the cells *including a header row*. Recognized columns are Task, Owner, Due, Start, Priority, Status, Team, Project, Checklist, Notes and Steps (separate steps with `;`).
+- Owners can be written as a first name, full name, email, or the start of an email (`@jackie`).
+- Tasks whose title already exists on that team start unticked, so pasting the same list twice doesn't duplicate anything.
+- "Don't send Slack notifications" is ticked by default. Owners still see the tasks in their Inbox and My work, but nobody gets a burst of DMs.
+
+```
+Speaker event: evals talk @diego due jan 21 | project: Speaker Series | checklist: Speaker event
+    Confirm the room @hannah due jan 10
+    Order pizza due jan 20
+Draft newsletter @jackie due fri | notes: Include the application link
+```
+
 ### Feedback button
 
 Every page has a **Feedback** button in the bottom-right corner, also under the task panel's ⋯ menu and in search (`/` → "feedback"). People pick *Something's broken*, *Idea*, *Confusing* or *I like this* and write a note. The report automatically includes the page they were on, the open task, their browser and screen size, and any errors the app hit recently, so bug reports are useful without anyone knowing how to write one. They can untick that box.
@@ -159,6 +178,7 @@ Source files are in `tracker/`:
 - `app-views.js`: pages
 - `app-panel.js`: task panel and dialogs
 - `app-feedback.js`: Feedback button, dialog and the exec feedback inbox
+- `app-import.js`: bulk task import
 - `app-main.js`: state, sync, routing, events
 - `tracker.css`
 
