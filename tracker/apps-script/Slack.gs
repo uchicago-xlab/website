@@ -29,7 +29,7 @@ var SLACK_OUTBOX = 'slack_outbox';
 var SLACK_PENDING = 'slack_pending';
 var SLACK_THREADS = 'slack_threads';
 var OUTBOX_HEAD = ['id', 'createdAt', 'sendAfter', 'kind', 'target', 'taskId', 'text', 'sentAt', 'meta'];
-var PENDING_HEAD = ['id', 'createdAt', 'channel', 'msgTs', 'botTs', 'status', 'team', 'draft', 'lastSeenTs', 'requestedBy', 'taskId'];
+var PENDING_HEAD = ['id', 'createdAt', 'channel', 'msgTs', 'botTs', 'status', 'team', 'draft', 'lastSeenTs', 'requestedBy', 'taskId', 'label'];
 var THREADS_HEAD = ['taskId', 'channel', 'ts'];
 var IMPORTANT_EVENTS = ['assigned', 'stepAssigned', 'help', 'mention', 'nudge'];
 var DM_BATCH_MS = 2 * 60 * 1000;
@@ -217,7 +217,13 @@ function slackBotId_() {
 
 function captureFromSlack_() {
   var state = readAll_();
-  var watched = state.teams.filter(function (t) { return !t.deleted && t.slackWatch && t.slackChannel; });
+  // team channels with "let people add tasks" on, plus extra channels exec added in Settings (each with a default team)
+  var watched = state.teams.filter(function (t) { return !t.deleted && t.slackWatch && t.slackChannel; })
+    .map(function (t) { return { id: t.id, name: t.name, slackChannel: t.slackChannel, isTeam: true }; });
+  slackExtraChannels_().forEach(function (x) {
+    if (!TrackerCore.team(state, x.team) || watched.some(function (w) { return w.slackChannel === x.channel; })) return;
+    watched.push({ id: x.team, name: x.label || x.channel, slackChannel: x.channel, isTeam: false });
+  });
   var pendingSh = auxSheet_(SLACK_PENDING, PENDING_HEAD);
   var pending = readRows_(pendingSh, PENDING_HEAD);
   var open = pending.filter(function (p) { return p.status === 'pending'; });
@@ -262,7 +268,7 @@ function captureFromSlack_() {
       if (!bot || !bot.ok) return;
       slackApi_('reactions.add', { channel: ch, timestamp: bot.ts, name: 'white_check_mark' });
       slackApi_('reactions.add', { channel: ch, timestamp: bot.ts, name: 'x' });
-      appendRows_(pendingSh, PENDING_HEAD, [{ id: TrackerCore.uid('sp'), createdAt: new Date().toISOString(), channel: ch, msgTs: m.ts, botTs: bot.ts, status: 'pending', team: team.id, draft: JSON.stringify(draft), lastSeenTs: bot.ts, requestedBy: m.user || '', taskId: '' }]);
+      appendRows_(pendingSh, PENDING_HEAD, [{ id: TrackerCore.uid('sp'), createdAt: new Date().toISOString(), channel: ch, msgTs: m.ts, botTs: bot.ts, status: 'pending', team: team.id, draft: JSON.stringify(draft), lastSeenTs: bot.ts, requestedBy: m.user || '', taskId: '', label: team.isTeam ? '' : team.name }]);
       known[ch + '|' + m.ts] = true;
     });
     PROPS.setProperty(cursorKey, String(nowS));
@@ -295,7 +301,8 @@ function handlePending_(state, p, sh, botId) {
     slackApi_('chat.delete', { channel: p.channel, ts: p.botTs });
     p.status = 'dismissed'; writeRow_(sh, PENDING_HEAD, p); return;
   }
-  var team = TrackerCore.team(state, p.team) || { id: p.team, name: p.team };
+  var tm0 = TrackerCore.team(state, p.team);
+  var team = { id: p.team, name: p.label || (tm0 ? tm0.name : p.team), isTeam: !p.label };
   var draft = parse_(p.draft) || {};
   var humans = msgs.filter(function (m) { return m.ts !== p.msgTs && m.ts !== p.botTs && !m.bot_id && m.user !== botId && !m.subtype; });
   var fresh = humans.filter(function (m) { return Number(m.ts) > Number(p.lastSeenTs); });
@@ -350,7 +357,7 @@ function handlePending_(state, p, sh, botId) {
   try { notify_(fresh2, r.events); } catch (e) { console.warn('notify after Slack capture: ' + e); }
   var t = TrackerCore.task(fresh2, taskId);
   var owner = TrackerCore.person(fresh2, t.owner);
-  slackApi_('chat.update', { channel: p.channel, ts: p.botTs, text: '✅ Added to the tracker by ' + slackEscape_(adder.name) + ': <' + taskLink_(taskId) + '|' + slackEscape_(t.title) + '>' +
+  slackApi_('chat.update', { channel: p.channel, ts: p.botTs, text: '*Added to the tracker* by ' + slackEscape_(adder.name) + ': <' + taskLink_(taskId) + '|' + slackEscape_(t.title) + '>' +
     ' · Owner: ' + (owner ? slackEscape_(owner.name) : '_not set_') + ' · Due: ' + (t.dueDate ? fmtSlackDate_(t.dueDate) : '_not set_') });
   p.status = 'added'; p.taskId = taskId;
   writeRow_(sh, PENDING_HEAD, p);
@@ -365,10 +372,10 @@ function fmtSlackDate_(k) {
 function draftText_(state, d) {
   var team = TrackerCore.team(state, d.team);
   var owner = d.owner ? TrackerCore.person(state, d.owner) : null;
-  return '📝 *Add this to the tracker?* React ✅ to add it or ❌ to dismiss.\n' +
+  return '*Add this to the tracker?*\n' +
     '>*' + slackEscape_(d.title || '(untitled)') + '*\n' +
     '>' + slackEscape_(team ? team.name : d.team) + ' · Owner: ' + (owner ? slackEscape_(owner.name) : '_not set_') + ' · Due: ' + (d.due ? fmtSlackDate_(d.due) : '_not set_') + (d.priority && d.priority !== 'med' ? ' · ' + d.priority + ' priority' : '') + '\n' +
-    (d.question ? '_' + slackEscape_(d.question) + '_ Reply in this thread.' : '_Reply in this thread to change anything._') +
+    'Click the check mark below to add it, or the X to dismiss. ' + (d.question ? '_' + slackEscape_(d.question) + '_ Reply in this thread.' : 'Reply in this thread to change anything.') +
     (d.aiUnavailable ? '\n_(To let me read replies and fill in details, an exec can add a Claude API key in the tracker’s Apps Script settings.)_' : '');
 }
 
@@ -427,7 +434,7 @@ function draftFromSlack_(state, team, msg, replies, explicit, prev) {
   var teamList = teams.map(function (t) { return '- ' + t.id + ': ' + t.name + (t.description ? ' (' + t.description + ')' : ''); }).join('\n');
   var thread = (replies || []).map(function (r) { return '- ' + slackUserName_(state, r.user) + ': ' + slackPlain_(state, r.text); }).join('\n');
   var userText = 'Today is ' + Utilities.formatDate(new Date(), 'America/Chicago', 'yyyy-MM-dd (EEEE)') + ', America/Chicago.\n' +
-    'Slack channel: #' + team.name + ' (team id "' + team.id + '").\n\nTeams:\n' + teamList + '\n\nPeople on the roster:\n' + roster +
+    'Slack channel: #' + team.name + (team.isTeam === false ? ' (a shared channel, not one team\'s; pick the team the work belongs to, and use "' + team.id + '" if it\'s unclear).' : ' (team id "' + team.id + '").') + '\n\nTeams:\n' + teamList + '\n\nPeople on the roster:\n' + roster +
     '\n\nMessage from ' + slackUserName_(state, msg.user) + ':\n"""\n' + text + '\n"""' +
     (thread ? '\n\nReplies in its thread, oldest first (they override the message where they differ):\n' + thread : '') +
     (prev ? '\n\nCurrent draft (update it with anything new from the replies): ' + JSON.stringify({ title: prev.title, team: prev.team, owner_name: prev.owner ? (TrackerCore.person(state, prev.owner) || {}).name || null : null, due: prev.due, priority: prev.priority, notes: prev.notes }) : '') +
@@ -502,9 +509,27 @@ function claudeJson_(system, userText, schema) {
 }
 
 /* ---------- settings from the app (exec only) ---------- */
+function slackExtraChannels_() {
+  var list = parse_(PROPS.getProperty('SLACK_EXTRA_CHANNELS'));
+  return Array.isArray(list) ? list : [];
+}
 function saveSlackSettings(s) {
-  requireExec_();
+  requireExec_('change Slack settings');
   s = s || {};
+  if ('extraChannels' in s) {
+    var teams = readCollection_('teams').filter(function (t) { return !t.deleted; });
+    var clean = [];
+    var list = Array.isArray(s.extraChannels) ? s.extraChannels : [];
+    for (var i = 0; i < list.length; i++) {
+      var x = list[i] || {};
+      var ch = String(x.channel || '').trim();
+      if (!/^[CG][A-Z0-9]{6,}$/.test(ch)) return { error: '“' + ch + '” doesn’t look like a Slack channel ID (it starts with C, e.g. C0123ABCD).' };
+      if (!teams.some(function (t) { return t.id === x.team; })) return { error: 'Pick a default team for #' + (x.label || ch) + '.' };
+      if (clean.some(function (c) { return c.channel === ch; })) continue;
+      clean.push({ channel: ch, label: String(x.label || '').replace(/^#/, '').trim().slice(0, 60) || ch, team: x.team });
+    }
+    PROPS.setProperty('SLACK_EXTRA_CHANNELS', JSON.stringify(clean));
+  }
   if ('winsChannel' in s) {
     var v = String(s.winsChannel || '').trim();
     if (v && !/^[CG][A-Z0-9]{6,}$/.test(v)) return { error: 'That doesn’t look like a Slack channel ID (it starts with C, e.g. C0123ABCD).' };

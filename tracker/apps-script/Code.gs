@@ -20,6 +20,7 @@
      SLACK_BOT_TOKEN    xoxb-... token of your Slack app (recommended: DMs + channels)
      SLACK_WEBHOOK_URL  alternative: one incoming webhook (everything goes to one channel)
      SLACK_WINS_CHANNEL channel ID for "task completed" posts (set in Settings); default: team channel
+     SLACK_EXTRA_CHANNELS  shared channels (not one team's) where people can add tasks; set in Settings
      QUIET_HOURS        optional: hold Slack DMs during these Chicago hours, e.g. "22-8" (off by default)
      ANTHROPIC_API_KEY  lets the Slack bot use Claude to write task drafts and read thread replies
      CLAUDE_MODEL       optional model override for the Slack bot (default claude-opus-5-5)
@@ -487,9 +488,9 @@ function setFeedbackStatus(id, status) {
   sh.getRange(idx + 2, 3).setValues([[status]]);
   return { ok: true };
 }
-function requireExec_() {
+function requireExec_(what) {
   var me = TrackerCore.personByEmail({ people: readCollection_('people') }, currentEmail_());
-  if (!me || me.role !== 'exec') throw new Error('Only exec members can see the feedback log.');
+  if (!me || me.role !== 'exec') throw new Error('Only exec members can ' + (what || 'see the feedback log') + '.');
   return me;
 }
 
@@ -1090,7 +1091,7 @@ function serverTime_() { return new Date(Date.now() - 30000).toISOString(); }
 function integrations_(me) {
   var cfg = slackCfg_();
   var out = { slack: cfg ? (cfg.token ? 'bot' : 'webhook') : '', drive: true, driveRootUrl: '', sheetUrl: '' };
-  out.slackInfo = { wins: PROPS.getProperty('SLACK_WINS_CHANNEL') || '', claude: !!PROPS.getProperty('ANTHROPIC_API_KEY'), quietHours: PROPS.getProperty('QUIET_HOURS') || '' };
+  out.slackInfo = { wins: PROPS.getProperty('SLACK_WINS_CHANNEL') || '', claude: !!PROPS.getProperty('ANTHROPIC_API_KEY'), quietHours: PROPS.getProperty('QUIET_HOURS') || '', extraChannels: slackExtraChannels_() };
   out.feedback = { email: !!PROPS.getProperty('FEEDBACK_EMAIL'), slack: !!cfg, github: !!(PROPS.getProperty('GITHUB_TOKEN') && PROPS.getProperty('GITHUB_REPO')) };
   var folderId = PROPS.getProperty('DRIVE_FOLDER_ID');
   if (folderId) out.driveRootUrl = 'https://drive.google.com/drive/folders/' + folderId;
