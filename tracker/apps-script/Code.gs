@@ -1081,10 +1081,14 @@ function currentEmail_() {
 function joinMode_() { return (PROPS.getProperty('JOIN_MODE') || 'open').toLowerCase(); }
 // Google often reports the editor-only /dev link here, so set APP_URL to the /exec link from
 // Deploy -> Manage deployments; links in Slack, results and "Copy link" then work for everyone.
+// A link without "/a/<domain>/" opens as whichever Google account is signed in first (often a
+// personal Gmail), which shows "Sorry, unable to open the file at this time". Pin it to the domain.
 function appUrl_() {
-  var fixed = PROPS.getProperty('APP_URL');
-  if (fixed) return fixed.trim();
-  try { return ScriptApp.getService().getUrl() || ''; } catch (e) { return ''; }
+  var url = (PROPS.getProperty('APP_URL') || '').trim();
+  if (!url) { try { url = ScriptApp.getService().getUrl() || ''; } catch (e) { url = ''; } }
+  var domain = (PROPS.getProperty('ALLOWED_DOMAIN') || 'uchicago.edu').toLowerCase();
+  if (domain && /^https:\/\/script\.google\.com\/macros\//.test(url)) url = url.replace('https://script.google.com/macros/', 'https://script.google.com/a/macros/' + domain + '/');
+  return url;
 }
 // a little behind real time, so a poll never skips a write that landed while it was reading
 function serverTime_() { return new Date(Date.now() - 30000).toISOString(); }
