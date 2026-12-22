@@ -2853,9 +2853,54 @@ var App = window.App = window.App || {};
       '<div class="hint"><b>Adding tasks from Slack:</b> mention <b>@Tracker</b> in a message or its thread, or react <b>📥</b> to a message.</div>' +
       '<div class="hint"><b>Claude:</b> ' + (si.claude ? 'on. It writes the task draft and reads answers in the thread.' : 'off. The message text becomes the draft title; add <code>ANTHROPIC_API_KEY</code> in Apps Script to let Claude write drafts and read replies.') + '</div>' +
       (si.quietHours ? '<div class="hint"><b>Quiet hours:</b> no DMs ' + esc(si.quietHours) + ' (Chicago time).</div>' : '') +
-      (isExec ? '<div class="row" style="gap:6px;margin:8px 0 4px"><label class="field-label" for="wins-ch" style="margin:0;white-space:nowrap">“Done” posts channel</label><input id="wins-ch" class="input" style="max-width:170px;padding:5px 8px;font-size:13px" placeholder="C0123ABCD" value="' + esc(si.wins || '') + '"><button type="button" class="btn sm" data-act="saveWins">Save</button></div><div class="hint" style="margin-bottom:8px">A shared #wins channel for “✅ … finished …” posts. Leave empty to post them in each team’s channel.</div>' : (si.wins ? '<div class="hint"><b>Done posts</b> go to the shared wins channel.</div>' : '')) +
+      (isExec ? '<div class="row" style="gap:6px;margin:8px 0 4px"><label class="field-label" for="wins-ch" style="margin:0;white-space:nowrap">“Done” posts channel</label><input id="wins-ch" class="input" style="max-width:170px;padding:5px 8px;font-size:13px" placeholder="C0123ABCD" value="' + esc(si.wins || '') + '"><button type="button" class="btn sm" data-act="saveWins">Save</button></div><div class="hint" style="margin-bottom:8px">A shared #wins channel for “✅ … finished …” posts. Leave empty to post them in each team’s channel.</div>' +
+        reportsRow(si.reports || '') +
+        '<label class="row" style="gap:6px;margin:4px 0;font-size:13px;cursor:pointer"><input type="checkbox" id="daily-dms"' + (si.dailyDms ? ' checked' : '') + ' style="margin:0"> <b>Personal 8am DMs</b> <span class="muted">each person’s overdue and due-soon tasks</span></label>' : (si.wins ? '<div class="hint"><b>Done posts</b> go to the shared wins channel.</div>' : '')) +
       '</div>';
   }
+  function reportsRow(r) {
+    var mode = r === 'off' ? 'off' : r ? 'one' : 'teams';
+    var opt = function (v, l) { return '<option value="' + v + '"' + (mode === v ? ' selected' : '') + '>' + l + '</option>'; };
+    return '<div class="row wrap-row" style="gap:6px;margin:8px 0 4px"><label class="field-label" for="rep-mode" style="margin:0;white-space:nowrap">Daily &amp; weekly reports</label>' +
+      '<select id="rep-mode" class="select" style="width:auto;padding:4px 8px;font-size:13px">' + opt('teams', 'Each team’s channel') + opt('one', 'One channel') + opt('off', 'Off') + '</select>' +
+      '<input id="rep-ch" class="input" style="max-width:150px;padding:5px 8px;font-size:13px' + (mode === 'one' ? '' : ';display:none') + '" placeholder="Channel ID (C…)" value="' + esc(mode === 'one' ? r : '') + '">' +
+      '<button type="button" class="btn sm" data-act="saveReports">Save</button></div>' +
+      '<div class="hint" style="margin-bottom:8px">The 8am team check (overdue, blocked, no owner, no check-in) and the Monday summary. “One channel” combines the teams into a single post. Personal 8am DMs are separate: each person chooses in their profile.</div>';
+  }
+  document.addEventListener('change', function (e) {
+    if (e.target && e.target.id === 'daily-dms') {
+      var on = e.target.checked;
+      App.server('saveSlackSettings', { dailyDms: on }).then(function (res) {
+        if (res && res.error) { App.toast(res.error, { type: 'err' }); return; }
+        if (res && res.integrations) App.S.integrations = res.integrations;
+        App.toast(on ? 'Everyone gets an 8am DM of their tasks (unless they turn Slack off).' : 'Personal 8am DMs are off.');
+      }).catch(function (err) { e.target.checked = !on; App.toast(err.message || String(err), { type: 'err' }); });
+    }
+    if (e.target && e.target.id === 'rep-mode') { var ch = document.getElementById('rep-ch'); if (ch) ch.style.display = e.target.value === 'one' ? '' : 'none'; }
+  });
+  App.actions.updateTracker = function (el) {
+    el.disabled = true; var old = el.innerHTML; el.textContent = 'Updating… (about 20 seconds)';
+    App.server('updateTracker', {}).then(function (res) {
+      el.disabled = false; el.innerHTML = old;
+      if (res && res.error) { App.toast(res.error, { type: 'err', timeout: 12000 }); return; }
+      if (res && res.info) App.S.integrations.update = res.info;
+      App.render();
+      if (res.upToDate) { App.toast(res.message); return; }
+      App.toast(res.message, { timeout: 20000, action: { label: 'Reload now', fn: function () { if (App.S.appUrl) window.open(App.S.appUrl, '_top'); else location.reload(); } } });
+    }).catch(function (e) { el.disabled = false; el.innerHTML = old; App.toast(e.message || String(e), { type: 'err', timeout: 12000 }); });
+  };
+  App.actions.saveReports = function () {
+    var mode = document.getElementById('rep-mode').value;
+    var ch = (document.getElementById('rep-ch').value || '').trim();
+    if (mode === 'one' && !ch) { App.toast('Paste the channel ID (Slack: channel name → About → bottom).', { type: 'err' }); return; }
+    var v = mode === 'off' ? 'off' : mode === 'one' ? ch : '';
+    App.server('saveSlackSettings', { reportsChannel: v }).then(function (res) {
+      if (res && res.error) { App.toast(res.error, { type: 'err' }); return; }
+      if (res && res.integrations) App.S.integrations = res.integrations;
+      App.render();
+      App.toast(mode === 'off' ? 'Daily and weekly reports are off.' : mode === 'one' ? 'Reports will go to that channel. Type /invite @Tracker there if you haven’t.' : 'Reports will go to each team’s channel.');
+    }).catch(function (e) { App.toast(e.message || String(e), { type: 'err' }); });
+  };
   function saveExtras(list, msg) {
     App.server('saveSlackSettings', { extraChannels: list }).then(function (res) {
       if (res && res.error) { App.toast(res.error, { type: 'err' }); return; }
@@ -2899,7 +2944,7 @@ var App = window.App = window.App || {};
     // integrations
     html += '<div class="section-title" style="margin-top:22px">Integrations</div><div class="grid-2">';
     html += '<div class="card int-card"><div class="int-head"><div class="int-logo" style="background:#4a154b">#</div><div style="flex:1"><b>Slack</b><div class="hint">Notifications, nudges and daily digests</div></div>' + (I.slack ? '<span class="status-tag on">Connected (' + (I.slack === 'bot' ? 'bot: DMs + channels' : 'webhook: one channel') + ')</span>' : '<span class="status-tag off">Not connected</span>') + '</div>' +
-      '<ul class="hint" style="padding-left:18px;margin:6px 0 10px"><li>DMs someone when they’re assigned a task or a step, @mentioned, nudged, or asked for help</li><li>Posts to the team channel when a task is blocked, finished, or posted as off track</li><li>8am daily DM: your overdue and due-soon tasks; daily team digest of overdue, blocked and stale tasks</li><li>Monday summary for exec</li></ul>' +
+      '<ul class="hint" style="padding-left:18px;margin:6px 0 10px"><li>DMs someone when they’re assigned a task or a step, @mentioned, nudged, or asked for help</li><li>Posts to the team channel when a task is blocked, finished, or posted as off track</li><li>Daily team check of overdue, blocked and stale tasks, and a Monday summary (exec chooses where they go)</li><li>Optional 8am DM with each person’s overdue and due-soon tasks</li></ul>' +
       (App.S.mode === 'live' && I.slack === 'bot' ? slackBotSettings(I, isExec) : '') +
       (App.S.mode === 'live' ? (I.slack ? '<button type="button" class="btn sm" data-act="slackTest">' + icon('send', 12) + 'Send a test message</button>' : '<div class="hint">An exec member needs to add a Slack token in Apps Script (see <b>tracker/README.md</b> → “Connect Slack”).</div>') : '<div class="hint">In demo mode, notifications appear as purple 💬 toasts showing what Slack would send. Deploy with Google Apps Script to turn them on (see <b>tracker/README.md</b>).</div>') + '</div>';
     html += '<div class="card int-card"><div class="int-head"><div class="int-logo" style="background:#1a73e8">G</div><div style="flex:1"><b>Google Drive &amp; Sheets</b><div class="hint">Data storage, sign-in and shared docs</div></div>' + (App.S.mode === 'live' ? '<span class="status-tag on">Connected</span>' : '<span class="status-tag off">Demo</span>') + '</div>' +
@@ -2909,6 +2954,13 @@ var App = window.App = window.App || {};
       html += '<div class="card int-card"><div class="int-head"><div class="int-logo" style="background:#c96442">C</div><div style="flex:1"><b>Claude</b><div class="hint">Add and update tasks by asking Claude</div></div>' + (I.claude ? '<span class="status-tag on">Connected</span>' : '<span class="status-tag off">Not set up</span>') + '</div>' +
         '<ul class="hint" style="padding-left:18px;margin:6px 0 10px"><li>With Google Drive connected in Claude, say things like “add the marketing posting calendar as tasks” or “mark Kailee’s Jan 27 post as in review”</li><li>Changes are made as you, with your permissions, and logged like any other edit</li><li>Claude sees a live summary of teams, people, projects and open tasks, so it uses the right names and skips duplicates</li></ul>' +
         (I.claude ? (I.claude.folderUrl ? '<a class="btn sm" target="_blank" rel="noopener" href="' + esc(App.safeUrl(I.claude.folderUrl)) + '">' + icon('folder', 12) + 'Claude inbox folder</a><div class="hint" style="margin-top:6px">Private to its owner. Share it as Editor with anyone whose Claude should be able to add tasks.</div>' : '<div class="hint">Ask an exec member to share the Claude inbox folder with you.</div>') : '<div class="hint">An exec member runs <b>setupClaudeBridge</b> once in the Apps Script editor (see tracker/README.md → “Adding tasks with Claude”).</div>') + '</div>';
+      if (isExec) {
+        var up = I.update || {};
+        html += '<div class="card int-card"><div class="int-head"><div class="int-logo" style="background:#24292f">' + icon('refresh', 16) + '</div><div style="flex:1"><b>Tracker updates</b><div class="hint">Get the latest version from GitHub</div></div>' + (up.sha ? '<span class="status-tag on">Version ' + esc(up.sha.slice(0, 7)) + '</span>' : '') + '</div>' +
+          '<ul class="hint" style="padding-left:18px;margin:6px 0 10px"><li>Pulls the newest code from the <b>' + esc(up.branch || 'main') + '</b> branch and updates the live tracker: no copying files or redeploying</li><li>The link stays the same; everyone just reloads</li>' + (up.at ? '<li>Last updated ' + esc(App.fmtDate(up.at.slice(0, 10))) + '</li>' : '') + '</ul>' +
+          '<button type="button" class="btn sm" data-act="updateTracker">' + icon('refresh', 12) + 'Update tracker</button>' +
+          '<div class="hint" style="margin-top:6px">First time: an exec turns on “Google Apps Script API” at script.google.com/home/usersettings.</div></div>';
+      }
     }
     html += '</div>';
 
@@ -3598,7 +3650,10 @@ var App = window.App = window.App || {};
       }).join('') + '</div></div>' +
       '<div><label class="field-label" for="pp-slack">Slack member ID <span class="muted">(optional)</span></label><input id="pp-slack" class="input" placeholder="U01ABCDEF" value="' + esc(p ? p.slackId || '' : '') + '"><div class="hint" style="margin-top:3px">Only needed if their Slack email differs from their UChicago email. Slack → profile → ⋯ → Copy member ID.</div></div>' +
       '<div><label class="field-label" for="pp-notify">Slack notifications</label><select id="pp-notify" class="select">' +
-      [['all', 'Everything: assignments, mentions, help, nudges, comments and changes'], ['important', 'Important only: assigned to me, @mentions, help requests, nudges'], ['digest', 'Just the 8am daily digest'], ['off', 'Off: nothing from the tracker in Slack']].map(function (o) { return opt(o[0], o[1], (p && p.slackNotify || 'all') === o[0]); }).join('') +
+      [['all', 'Everything: assignments, mentions, help, nudges, comments and changes'], ['important', 'Important only: assigned to me, @mentions, help requests, nudges'], ['digest', 'Just the 8am daily digest'], ['off', 'Off: nothing from the tracker in Slack']].filter(function (o) {
+        var dailyOn = App.S.mode !== 'live' || ((App.S.integrations || {}).slackInfo || {}).dailyDms;
+        return o[0] !== 'digest' || dailyOn || (p && p.slackNotify === 'digest');
+      }).map(function (o) { return opt(o[0], o[1], (p && p.slackNotify || 'all') === o[0]); }).join('') +
       '</select><div class="hint" style="margin-top:3px">DMs are bundled every couple of minutes, so a burst of updates arrives as one message.</div></div></div>';
     var canRemove = p && !self && (isExec || (me.role === 'lead' && C.canEditPerson(st(), me.id, p, {})));
     App.modal({
@@ -3980,10 +4035,10 @@ var App = window.App = window.App || {};
         return '<p>Your ' + go('#/inbox', 'Inbox') + ' collects everything that involves you: assignments, @mentions, help requests, nudges, and at-risk check-ins on your team’s tasks. The red number in the sidebar is how many are unread.</p>' +
           '<h4>Slack</h4><ul class="help-list"><li><b>DMs</b> when you’re assigned a task or step, @mentioned, nudged, asked for help, or someone resolves your help request.</li>' +
           '<li><b>Team channel posts</b> when a task is blocked, completed, or checked in as at risk or off track.</li>' +
-          '<li><b>8am daily DM</b> listing your overdue and due-soon tasks, help requests waiting on you, and tasks that need a check-in (skipped if there’s nothing).</li>' +
+          '<li><b>8am daily DM</b>, if exec has turned it on, listing your overdue and due-soon tasks, help requests waiting on you, and tasks that need a check-in (skipped if there’s nothing).</li>' +
           '<li><b>“Done” posts</b> (with the completion note, if you add one) go to a shared wins channel, or to the team channel if none is set.</li>' +
           '<li><b>Monday summary</b> for exec.</li></ul>' +
-          '<h4>Keeping it calm</h4><ul class="help-list"><li>DMs are bundled: several updates within a couple of minutes arrive as one message.</li><li>Choose how much you get in your profile (Settings → Edit profile → Slack notifications): everything, important only, just the daily digest, or off.</li><li>Channel posts about the same task go in one thread.</li></ul>' +
+          '<h4>Keeping it calm</h4><ul class="help-list"><li>DMs are bundled: several updates within a couple of minutes arrive as one message.</li><li>Choose how much you get in your profile (Settings → Edit profile → Slack notifications): everything, important only, just the daily digest (when it’s on), or off.</li><li>Channel posts about the same task go in one thread.</li></ul>' +
           '<h4>Turning Slack messages into tasks</h4><p>In channels where this is turned on (team channels like #events, plus any shared channels exec added), the bot only acts when asked:</p><ul class="help-list"><li>Mention <b>@Tracker</b> in a message (“@Tracker book Ida Noyes for the 21st”), or reply <b>@Tracker</b> in someone’s thread, or react <b>📥</b> (inbox tray) to any message.</li><li>The bot drafts a task <b>in that message’s thread</b>.</li><li>Answer its question in the thread (“Grace, by next Friday”) and the draft updates.</li><li>Click the <b>check mark</b> under the draft to add it (it’s added as you, with a link back to the Slack thread), or the <b>X</b> to dismiss it.</li></ul>' +
           '<p class="muted">Bulk imports and Claude requests don’t send Slack messages unless asked to, so setting things up doesn’t flood anyone.</p>';
       }

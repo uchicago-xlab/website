@@ -20,6 +20,11 @@
      SLACK_BOT_TOKEN    xoxb-... token of your Slack app (recommended: DMs + channels)
      SLACK_WEBHOOK_URL  alternative: one incoming webhook (everything goes to one channel)
      SLACK_WINS_CHANNEL channel ID for "task completed" posts (set in Settings); default: team channel
+     UPDATE_BRANCH      branch "Update tracker" pulls from (default "main"); UPDATE_REPO defaults to
+                        "uchicago-xlab/website". DEPLOYED_SHA / DEPLOYED_AT are set by the update.
+     SLACK_DAILY_DMS    "on" to send each person an 8am DM of their tasks (off by default; set in Settings)
+     SLACK_REPORTS_CHANNEL daily team check + weekly summary: empty = team channels, "off", or one
+                        channel ID (set in Settings)
      SLACK_EXTRA_CHANNELS  shared channels (not one team's) where people can add tasks; set in Settings
      QUIET_HOURS        optional: hold Slack DMs during these Chicago hours, e.g. "22-8" (off by default)
      ANTHROPIC_API_KEY  lets the Slack bot use Claude to write task drafts and read thread replies
@@ -505,7 +510,7 @@ function dailyDigest() {
     var owner = TrackerCore.person(state, t.owner);
     return '• <' + taskLink_(t.id) + '|' + slackEscape_(t.title) + '>' + (t.dueDate ? ' (due ' + t.dueDate + ')' : '') + (owner ? ' · ' + slackEscape_(owner.name) : '');
   }
-  if (cfg.token) {
+  if (cfg.token && PROPS.getProperty('SLACK_DAILY_DMS') === 'on') { // personal 8am DMs: off unless an exec turns them on
     TrackerCore.activePeople(state).forEach(function (p) {
       if (p.slackNotify === 'off') return;
       var d = TrackerCore.personDigest(state, p.id, today);
@@ -518,6 +523,9 @@ function dailyDigest() {
       if (parts.length) slackDM_(p, '☀️ Good morning ' + slackEscape_(p.name.split(' ')[0]) + '! Here’s your tracker update.\n\n' + parts.join('\n\n') + '\n\n<' + appUrl_() + '|Open My work>');
     });
   }
+  var reports = reportsChannel_();
+  if (reports === 'off') return;
+  var combined = [];
   state.teams.filter(function (t) { return !t.deleted; }).forEach(function (team) {
     var d = TrackerCore.teamDigest(state, team.id, today);
     var parts = [];
@@ -527,15 +535,26 @@ function dailyDigest() {
     if (d.unowned.length) parts.push('*No owner yet (' + d.unowned.length + ')*\n' + d.unowned.map(line).join('\n'));
     if (d.stale.length) parts.push('*No check-in in ' + TrackerCore.STALE_DAYS + '+ days (' + d.stale.length + ')*\n' + d.stale.map(line).join('\n'));
     if (!parts.length) return;
+    if (reports) { combined.push('*' + slackEscape_(team.name) + '*\n' + parts.join('\n')); return; }
     var text = '📋 *' + slackEscape_(team.name) + ' daily check*\n\n' + parts.join('\n\n');
     if (cfg.token && team.slackChannel) slackApi_('chat.postMessage', { channel: team.slackChannel, text: text, unfurl_links: false });
     else if (cfg.webhook) slackWebhook_(text);
   });
+  if (reports && combined.length) {
+    var all = '📋 *Daily check*\n\n' + combined.join('\n\n');
+    if (cfg.token) slackApi_('chat.postMessage', { channel: reports, text: all, unfurl_links: false });
+    else slackWebhook_(all);
+  }
 }
+// Where the daily team check and the weekly summary go: '' = each team's channel (weekly: exec's),
+// 'off' = not posted, or one channel ID for all of them. Set in Settings -> Integrations.
+function reportsChannel_() { return (PROPS.getProperty('SLACK_REPORTS_CHANNEL') || '').trim(); }
 
 function weeklySummary() {
   var cfg = slackCfg_();
   if (!cfg) return;
+  var reports = reportsChannel_();
+  if (reports === 'off') return;
   var state = readAll_();
   var rows = state.teams.filter(function (t) { return !t.deleted; }).map(function (team) {
     var d = TrackerCore.teamDigest(state, team.id);
@@ -543,7 +562,8 @@ function weeklySummary() {
   });
   var text = '🗓️ *Weekly tracker summary*\n' + rows.join('\n') + '\n<' + appUrl_() + '|Open the dashboard>';
   var exec = TrackerCore.team(state, 'exec');
-  if (cfg.token && exec && exec.slackChannel) slackApi_('chat.postMessage', { channel: exec.slackChannel, text: text, unfurl_links: false });
+  if (cfg.token && reports) slackApi_('chat.postMessage', { channel: reports, text: text, unfurl_links: false });
+  else if (cfg.token && exec && exec.slackChannel) slackApi_('chat.postMessage', { channel: exec.slackChannel, text: text, unfurl_links: false });
   else if (cfg.webhook) slackWebhook_(text);
 }
 
@@ -988,6 +1008,89 @@ function installTriggers() {
   ScriptApp.newTrigger('weeklySummary').timeBased().onWeekDay(ScriptApp.WeekDay.MONDAY).atHour(9).inTimezone('America/Chicago').create();
 }
 
+/* ======================= self-update from GitHub =======================
+   Replaces this project's code with the latest from GitHub and points the live deployment
+   (the one in APP_URL) at it, so nobody has to paste files or redeploy by hand.
+   One-time setup: turn on "Google Apps Script API" at https://script.google.com/home/usersettings
+   and set APP_URL. Then run updateFromGitHub() here, or click "Update tracker" in
+   Settings -> Integrations (exec only). */
+var UPDATE_FILES = [
+  { name: 'appsscript', path: 'appsscript.json', type: 'JSON', must: '"oauthScopes"' },
+  { name: 'Code', path: 'Code.gs', type: 'SERVER_JS', must: 'function doGet' },
+  { name: 'Core', path: 'Core.gs', type: 'SERVER_JS', must: 'TrackerCore' },
+  { name: 'Seed', path: 'Seed.gs', type: 'SERVER_JS', must: 'TrackerSeed' },
+  { name: 'Slack', path: 'Slack.gs', type: 'SERVER_JS', must: 'function slackWorker' },
+  { name: 'Index', path: 'Index.html', type: 'HTML', must: '<html' }
+];
+function updateFromGitHub() {
+  var r = runUpdate_();
+  console.log(r.message);
+  return r.message;
+}
+/** From the app: exec only. */
+function updateTracker() {
+  requireExec_('update the tracker');
+  return runUpdate_();
+}
+function updateInfo_() {
+  return { sha: PROPS.getProperty('DEPLOYED_SHA') || '', at: PROPS.getProperty('DEPLOYED_AT') || '', branch: updateBranch_() };
+}
+function updateBranch_() { return (PROPS.getProperty('UPDATE_BRANCH') || 'main').trim(); }
+function runUpdate_() {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(5000)) return { error: 'An update is already running. Try again in a minute.' };
+  try {
+    var repo = (PROPS.getProperty('UPDATE_REPO') || 'uchicago-xlab/website').trim();
+    var branch = updateBranch_();
+    var depId = (/\/s\/([A-Za-z0-9_-]+)\/exec/.exec(appUrl_()) || [])[1];
+    if (!depId) return { error: 'Set the APP_URL script property to the tracker’s /exec link first (Deploy → Manage deployments → copy the web app URL).' };
+    // pin to one commit so all files match
+    var ghHeaders = { Accept: 'application/vnd.github+json' };
+    if (PROPS.getProperty('GITHUB_TOKEN')) ghHeaders.Authorization = 'Bearer ' + PROPS.getProperty('GITHUB_TOKEN');
+    var c = UrlFetchApp.fetch('https://api.github.com/repos/' + repo + '/commits/' + encodeURIComponent(branch), { headers: ghHeaders, muteHttpExceptions: true });
+    if (c.getResponseCode() !== 200) return { error: 'Couldn’t reach GitHub (' + c.getResponseCode() + '). Try again in a few minutes.' };
+    var commit = JSON.parse(c.getContentText());
+    var sha = commit.sha;
+    if (sha === PROPS.getProperty('DEPLOYED_SHA')) return { ok: true, upToDate: true, message: 'Already up to date (' + sha.slice(0, 7) + ').', info: updateInfo_() };
+    var files = [];
+    for (var i = 0; i < UPDATE_FILES.length; i++) {
+      var f = UPDATE_FILES[i];
+      var res = UrlFetchApp.fetch('https://raw.githubusercontent.com/' + repo + '/' + sha + '/tracker/apps-script/' + f.path, { muteHttpExceptions: true });
+      var src = res.getContentText();
+      if (res.getResponseCode() !== 200 || src.indexOf(f.must) === -1) return { error: 'Couldn’t download ' + f.path + ' from GitHub, so nothing was changed.' };
+      files.push({ name: f.name, type: f.type, source: src });
+    }
+    var scriptId = ScriptApp.getScriptId();
+    var api = function (method, path, body) {
+      var resp = UrlFetchApp.fetch('https://script.googleapis.com/v1/projects/' + scriptId + path, {
+        method: method, contentType: 'application/json', payload: body ? JSON.stringify(body) : null,
+        headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true
+      });
+      var out = JSON.parse(resp.getContentText() || '{}');
+      if (resp.getResponseCode() >= 300) {
+        var msg = (out.error && out.error.message) || ('HTTP ' + resp.getResponseCode());
+        if (/has not been used|is disabled|SERVICE_DISABLED|User has not enabled/i.test(msg)) msg = 'Turn on “Google Apps Script API” at https://script.google.com/home/usersettings, then try again.';
+        throw new Error(msg);
+      }
+      return out;
+    };
+    var short = sha.slice(0, 7);
+    var note = (commit.commit && commit.commit.message || '').split('\n')[0].slice(0, 80);
+    try {
+      api('put', '/content', { files: files });
+      var v = api('post', '/versions', { description: 'GitHub ' + short + ': ' + note });
+      api('put', '/deployments/' + depId, { deploymentConfig: { scriptId: scriptId, versionNumber: v.versionNumber, manifestFileName: 'appsscript', description: 'GitHub ' + short } });
+    } catch (e) {
+      return { error: 'Update failed: ' + e.message };
+    }
+    PROPS.setProperty('DEPLOYED_SHA', sha);
+    PROPS.setProperty('DEPLOYED_AT', new Date().toISOString());
+    return { ok: true, message: 'Updated to ' + short + ' (' + note + '). Reload the page to use it. If the Apps Script editor is open, reload it too before editing.', info: updateInfo_() };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 /* ======================= storage ======================= */
 
 function ss_() {
@@ -1081,17 +1184,22 @@ function currentEmail_() {
 function joinMode_() { return (PROPS.getProperty('JOIN_MODE') || 'open').toLowerCase(); }
 // Google often reports the editor-only /dev link here, so set APP_URL to the /exec link from
 // Deploy -> Manage deployments; links in Slack, results and "Copy link" then work for everyone.
+// A link without "/a/<domain>/" opens as whichever Google account is signed in first (often a
+// personal Gmail), which shows "Sorry, unable to open the file at this time". Pin it to the domain.
 function appUrl_() {
-  var fixed = PROPS.getProperty('APP_URL');
-  if (fixed) return fixed.trim();
-  try { return ScriptApp.getService().getUrl() || ''; } catch (e) { return ''; }
+  var url = (PROPS.getProperty('APP_URL') || '').trim();
+  if (!url) { try { url = ScriptApp.getService().getUrl() || ''; } catch (e) { url = ''; } }
+  var domain = (PROPS.getProperty('ALLOWED_DOMAIN') || 'uchicago.edu').toLowerCase();
+  if (domain && /^https:\/\/script\.google\.com\/macros\//.test(url)) url = url.replace('https://script.google.com/macros/', 'https://script.google.com/a/macros/' + domain + '/');
+  return url;
 }
 // a little behind real time, so a poll never skips a write that landed while it was reading
 function serverTime_() { return new Date(Date.now() - 30000).toISOString(); }
 function integrations_(me) {
   var cfg = slackCfg_();
   var out = { slack: cfg ? (cfg.token ? 'bot' : 'webhook') : '', drive: true, driveRootUrl: '', sheetUrl: '' };
-  out.slackInfo = { wins: PROPS.getProperty('SLACK_WINS_CHANNEL') || '', claude: !!PROPS.getProperty('ANTHROPIC_API_KEY'), quietHours: PROPS.getProperty('QUIET_HOURS') || '', extraChannels: slackExtraChannels_() };
+  out.slackInfo = { wins: PROPS.getProperty('SLACK_WINS_CHANNEL') || '', claude: !!PROPS.getProperty('ANTHROPIC_API_KEY'), quietHours: PROPS.getProperty('QUIET_HOURS') || '', extraChannels: slackExtraChannels_(), reports: reportsChannel_(), dailyDms: PROPS.getProperty('SLACK_DAILY_DMS') === 'on' };
+  out.update = updateInfo_();
   out.feedback = { email: !!PROPS.getProperty('FEEDBACK_EMAIL'), slack: !!cfg, github: !!(PROPS.getProperty('GITHUB_TOKEN') && PROPS.getProperty('GITHUB_REPO')) };
   var folderId = PROPS.getProperty('DRIVE_FOLDER_ID');
   if (folderId) out.driveRootUrl = 'https://drive.google.com/drive/folders/' + folderId;

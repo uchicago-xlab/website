@@ -530,6 +530,14 @@ function saveSlackSettings(s) {
     }
     PROPS.setProperty('SLACK_EXTRA_CHANNELS', JSON.stringify(clean));
   }
+  if ('dailyDms' in s) {
+    if (s.dailyDms) PROPS.setProperty('SLACK_DAILY_DMS', 'on'); else PROPS.deleteProperty('SLACK_DAILY_DMS');
+  }
+  if ('reportsChannel' in s) {
+    var r = String(s.reportsChannel || '').trim();
+    if (r && r !== 'off' && !/^[CG][A-Z0-9]{6,}$/.test(r)) return { error: 'That doesn’t look like a Slack channel ID (it starts with C, e.g. C0123ABCD).' };
+    if (r) PROPS.setProperty('SLACK_REPORTS_CHANNEL', r); else PROPS.deleteProperty('SLACK_REPORTS_CHANNEL');
+  }
   if ('winsChannel' in s) {
     var v = String(s.winsChannel || '').trim();
     if (v && !/^[CG][A-Z0-9]{6,}$/.test(v)) return { error: 'That doesn’t look like a Slack channel ID (it starts with C, e.g. C0123ABCD).' };

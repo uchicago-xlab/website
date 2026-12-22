@@ -193,7 +193,7 @@ What gets sent:
 - **DMs** when you're assigned a task or step, @mentioned, nudged, or asked for help, and when someone resolves your help request or comments on your task. DMs are **bundled** (updates within ~2 minutes arrive as one message). They go out around the clock unless you set optional quiet hours (`QUIET_HOURS`). Each person can choose *everything*, *important only*, *daily digest only* or *off* in Settings → Edit profile.
 - **Team channel posts** when a task is blocked or checked in as at risk or off track. Posts about the same task go in one thread.
 - **"Done" posts** (✅ … finished …, with the completion note if one was added) go to a shared wins channel. Set it under Settings → Integrations; if none is set, they go to the team channel. They go out ~2 minutes after completion, so a note added right afterwards is included.
-- **8am daily DM** with your overdue, due-today and due-soon tasks, help requests waiting on you, and tasks that need a check-in. Plus a daily team digest of overdue, blocked, unowned and stale tasks (quiet days are skipped).
+- **8am daily DM** (off by default; exec turns it on in Settings → Integrations) with your overdue, due-today and due-soon tasks, help requests waiting on you, and tasks that need a check-in. Plus a daily team check of overdue, blocked, unowned and stale tasks (quiet days are skipped) and a Monday summary. In Settings → Integrations, exec chooses where those two go: each team's channel (weekly: exec's), one channel for everything, or off.
 - **Monday 9am summary** for exec, posted to the Exec team's channel.
 
 **Turning Slack messages into tasks.** In Settings → Teams → Edit, turn on **Let people add tasks from this channel** for any team channel, and type `/invite @Tracker` in that channel. The bot can only read channels it has been invited to. For shared channels that aren't one team's (e.g. #general, #leadership), add them under **Settings → Integrations → Other channels** with a default team. Claude files each task under the team it's clearly about, otherwise the default. The bot only acts when asked:
@@ -231,6 +231,9 @@ People are matched to Slack by email. If someone's Slack email differs, they can
 | `CLAUDE_MODEL` | `claude-opus-5-5` | model the Slack bot uses |
 | `APP_URL` | – | the web app's `/exec` link. Set it so links in Slack, Claude results and "Copy link" work for everyone. |
 | `CLAUDE_FOLDER_ID` | set by `setupClaudeBridge` | the Drive folder Claude writes requests to |
+| `UPDATE_BRANCH` | `main` | the branch **Update tracker** pulls from. |
+| `SLACK_DAILY_DMS` | off | `on` sends each person an 8am DM of their tasks. Set it from Settings → Integrations. |
+| `SLACK_REPORTS_CHANNEL` | – | where the daily team check and weekly summary go: empty = team channels, `off`, or one channel ID. Set it from Settings → Integrations. |
 | `DIGEST_HOUR` | `8` | daily digest hour (Chicago time). Re-run `installTriggers` after changing it. |
 | `FEEDBACK_EMAIL` | the deploying account | who receives Feedback-button reports (comma-separated) |
 | `FEEDBACK_SLACK_CHANNEL` | – | post feedback to this channel instead of DMing `FEEDBACK_EMAIL` |
@@ -251,6 +254,16 @@ Source files are in `tracker/`:
 - `tracker.css`
 
 `tracker/apps-script/Code.gs` is the server.
+
+### Updating the live tracker
+
+Merge changes to `main`, then an exec clicks **Settings → Integrations → Tracker updates → Update tracker** (or runs `updateFromGitHub` in the Apps Script editor). It downloads `apps-script/*` from one commit on `main`, replaces the project's code, makes a new version and points the live deployment (the one in `APP_URL`) at it. The link stays the same and nobody copies files.
+
+One-time setup: turn on **Google Apps Script API** at https://script.google.com/home/usersettings, set `APP_URL`, and run `updateFromGitHub` once in the editor to approve the two extra permissions (`script.projects`, `script.deployments`). If an update adds new permissions, run it from the editor once more to approve them. Reload the Apps Script editor after an update before editing there, or saving will put the old code back.
+
+Properties: `UPDATE_BRANCH` (default `main`), `UPDATE_REPO` (default `uchicago-xlab/website`). Don't use *Deploy → New deployment* for updates: it creates a new link.
+
+### Editing by hand
 
 After editing, rebuild the Apps Script bundle and push:
 

@@ -653,7 +653,10 @@
       }).join('') + '</div></div>' +
       '<div><label class="field-label" for="pp-slack">Slack member ID <span class="muted">(optional)</span></label><input id="pp-slack" class="input" placeholder="U01ABCDEF" value="' + esc(p ? p.slackId || '' : '') + '"><div class="hint" style="margin-top:3px">Only needed if their Slack email differs from their UChicago email. Slack → profile → ⋯ → Copy member ID.</div></div>' +
       '<div><label class="field-label" for="pp-notify">Slack notifications</label><select id="pp-notify" class="select">' +
-      [['all', 'Everything: assignments, mentions, help, nudges, comments and changes'], ['important', 'Important only: assigned to me, @mentions, help requests, nudges'], ['digest', 'Just the 8am daily digest'], ['off', 'Off: nothing from the tracker in Slack']].map(function (o) { return opt(o[0], o[1], (p && p.slackNotify || 'all') === o[0]); }).join('') +
+      [['all', 'Everything: assignments, mentions, help, nudges, comments and changes'], ['important', 'Important only: assigned to me, @mentions, help requests, nudges'], ['digest', 'Just the 8am daily digest'], ['off', 'Off: nothing from the tracker in Slack']].filter(function (o) {
+        var dailyOn = App.S.mode !== 'live' || ((App.S.integrations || {}).slackInfo || {}).dailyDms;
+        return o[0] !== 'digest' || dailyOn || (p && p.slackNotify === 'digest');
+      }).map(function (o) { return opt(o[0], o[1], (p && p.slackNotify || 'all') === o[0]); }).join('') +
       '</select><div class="hint" style="margin-top:3px">DMs are bundled every couple of minutes, so a burst of updates arrives as one message.</div></div></div>';
     var canRemove = p && !self && (isExec || (me.role === 'lead' && C.canEditPerson(st(), me.id, p, {})));
     App.modal({
