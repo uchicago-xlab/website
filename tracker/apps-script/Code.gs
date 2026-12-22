@@ -20,6 +20,8 @@
      SLACK_BOT_TOKEN    xoxb-... token of your Slack app (recommended: DMs + channels)
      SLACK_WEBHOOK_URL  alternative: one incoming webhook (everything goes to one channel)
      SLACK_WINS_CHANNEL channel ID for "task completed" posts (set in Settings); default: team channel
+     UPDATE_BRANCH      branch "Update tracker" pulls from (default "main"); UPDATE_REPO defaults to
+                        "uchicago-xlab/website". DEPLOYED_SHA / DEPLOYED_AT are set by the update.
      SLACK_DAILY_DMS    "on" to send each person an 8am DM of their tasks (off by default; set in Settings)
      SLACK_REPORTS_CHANNEL daily team check + weekly summary: empty = team channels, "off", or one
                         channel ID (set in Settings)
@@ -1006,6 +1008,89 @@ function installTriggers() {
   ScriptApp.newTrigger('weeklySummary').timeBased().onWeekDay(ScriptApp.WeekDay.MONDAY).atHour(9).inTimezone('America/Chicago').create();
 }
 
+/* ======================= self-update from GitHub =======================
+   Replaces this project's code with the latest from GitHub and points the live deployment
+   (the one in APP_URL) at it, so nobody has to paste files or redeploy by hand.
+   One-time setup: turn on "Google Apps Script API" at https://script.google.com/home/usersettings
+   and set APP_URL. Then run updateFromGitHub() here, or click "Update tracker" in
+   Settings -> Integrations (exec only). */
+var UPDATE_FILES = [
+  { name: 'appsscript', path: 'appsscript.json', type: 'JSON', must: '"oauthScopes"' },
+  { name: 'Code', path: 'Code.gs', type: 'SERVER_JS', must: 'function doGet' },
+  { name: 'Core', path: 'Core.gs', type: 'SERVER_JS', must: 'TrackerCore' },
+  { name: 'Seed', path: 'Seed.gs', type: 'SERVER_JS', must: 'TrackerSeed' },
+  { name: 'Slack', path: 'Slack.gs', type: 'SERVER_JS', must: 'function slackWorker' },
+  { name: 'Index', path: 'Index.html', type: 'HTML', must: '<html' }
+];
+function updateFromGitHub() {
+  var r = runUpdate_();
+  console.log(r.message);
+  return r.message;
+}
+/** From the app: exec only. */
+function updateTracker() {
+  requireExec_('update the tracker');
+  return runUpdate_();
+}
+function updateInfo_() {
+  return { sha: PROPS.getProperty('DEPLOYED_SHA') || '', at: PROPS.getProperty('DEPLOYED_AT') || '', branch: updateBranch_() };
+}
+function updateBranch_() { return (PROPS.getProperty('UPDATE_BRANCH') || 'main').trim(); }
+function runUpdate_() {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(5000)) return { error: 'An update is already running. Try again in a minute.' };
+  try {
+    var repo = (PROPS.getProperty('UPDATE_REPO') || 'uchicago-xlab/website').trim();
+    var branch = updateBranch_();
+    var depId = (/\/s\/([A-Za-z0-9_-]+)\/exec/.exec(appUrl_()) || [])[1];
+    if (!depId) return { error: 'Set the APP_URL script property to the tracker’s /exec link first (Deploy → Manage deployments → copy the web app URL).' };
+    // pin to one commit so all files match
+    var ghHeaders = { Accept: 'application/vnd.github+json' };
+    if (PROPS.getProperty('GITHUB_TOKEN')) ghHeaders.Authorization = 'Bearer ' + PROPS.getProperty('GITHUB_TOKEN');
+    var c = UrlFetchApp.fetch('https://api.github.com/repos/' + repo + '/commits/' + encodeURIComponent(branch), { headers: ghHeaders, muteHttpExceptions: true });
+    if (c.getResponseCode() !== 200) return { error: 'Couldn’t reach GitHub (' + c.getResponseCode() + '). Try again in a few minutes.' };
+    var commit = JSON.parse(c.getContentText());
+    var sha = commit.sha;
+    if (sha === PROPS.getProperty('DEPLOYED_SHA')) return { ok: true, upToDate: true, message: 'Already up to date (' + sha.slice(0, 7) + ').', info: updateInfo_() };
+    var files = [];
+    for (var i = 0; i < UPDATE_FILES.length; i++) {
+      var f = UPDATE_FILES[i];
+      var res = UrlFetchApp.fetch('https://raw.githubusercontent.com/' + repo + '/' + sha + '/tracker/apps-script/' + f.path, { muteHttpExceptions: true });
+      var src = res.getContentText();
+      if (res.getResponseCode() !== 200 || src.indexOf(f.must) === -1) return { error: 'Couldn’t download ' + f.path + ' from GitHub, so nothing was changed.' };
+      files.push({ name: f.name, type: f.type, source: src });
+    }
+    var scriptId = ScriptApp.getScriptId();
+    var api = function (method, path, body) {
+      var resp = UrlFetchApp.fetch('https://script.googleapis.com/v1/projects/' + scriptId + path, {
+        method: method, contentType: 'application/json', payload: body ? JSON.stringify(body) : null,
+        headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true
+      });
+      var out = JSON.parse(resp.getContentText() || '{}');
+      if (resp.getResponseCode() >= 300) {
+        var msg = (out.error && out.error.message) || ('HTTP ' + resp.getResponseCode());
+        if (/has not been used|is disabled|SERVICE_DISABLED|User has not enabled/i.test(msg)) msg = 'Turn on “Google Apps Script API” at https://script.google.com/home/usersettings, then try again.';
+        throw new Error(msg);
+      }
+      return out;
+    };
+    var short = sha.slice(0, 7);
+    var note = (commit.commit && commit.commit.message || '').split('\n')[0].slice(0, 80);
+    try {
+      api('put', '/content', { files: files });
+      var v = api('post', '/versions', { description: 'GitHub ' + short + ': ' + note });
+      api('put', '/deployments/' + depId, { deploymentConfig: { scriptId: scriptId, versionNumber: v.versionNumber, manifestFileName: 'appsscript', description: 'GitHub ' + short } });
+    } catch (e) {
+      return { error: 'Update failed: ' + e.message };
+    }
+    PROPS.setProperty('DEPLOYED_SHA', sha);
+    PROPS.setProperty('DEPLOYED_AT', new Date().toISOString());
+    return { ok: true, message: 'Updated to ' + short + ' (' + note + '). Reload the page to use it. If the Apps Script editor is open, reload it too before editing.', info: updateInfo_() };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 /* ======================= storage ======================= */
 
 function ss_() {
@@ -1114,6 +1199,7 @@ function integrations_(me) {
   var cfg = slackCfg_();
   var out = { slack: cfg ? (cfg.token ? 'bot' : 'webhook') : '', drive: true, driveRootUrl: '', sheetUrl: '' };
   out.slackInfo = { wins: PROPS.getProperty('SLACK_WINS_CHANNEL') || '', claude: !!PROPS.getProperty('ANTHROPIC_API_KEY'), quietHours: PROPS.getProperty('QUIET_HOURS') || '', extraChannels: slackExtraChannels_(), reports: reportsChannel_(), dailyDms: PROPS.getProperty('SLACK_DAILY_DMS') === 'on' };
+  out.update = updateInfo_();
   out.feedback = { email: !!PROPS.getProperty('FEEDBACK_EMAIL'), slack: !!cfg, github: !!(PROPS.getProperty('GITHUB_TOKEN') && PROPS.getProperty('GITHUB_REPO')) };
   var folderId = PROPS.getProperty('DRIVE_FOLDER_ID');
   if (folderId) out.driveRootUrl = 'https://drive.google.com/drive/folders/' + folderId;

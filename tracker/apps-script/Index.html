@@ -2878,6 +2878,17 @@ var App = window.App = window.App || {};
     }
     if (e.target && e.target.id === 'rep-mode') { var ch = document.getElementById('rep-ch'); if (ch) ch.style.display = e.target.value === 'one' ? '' : 'none'; }
   });
+  App.actions.updateTracker = function (el) {
+    el.disabled = true; var old = el.innerHTML; el.textContent = 'Updating… (about 20 seconds)';
+    App.server('updateTracker', {}).then(function (res) {
+      el.disabled = false; el.innerHTML = old;
+      if (res && res.error) { App.toast(res.error, { type: 'err', timeout: 12000 }); return; }
+      if (res && res.info) App.S.integrations.update = res.info;
+      App.render();
+      if (res.upToDate) { App.toast(res.message); return; }
+      App.toast(res.message, { timeout: 20000, action: { label: 'Reload now', fn: function () { if (App.S.appUrl) window.open(App.S.appUrl, '_top'); else location.reload(); } } });
+    }).catch(function (e) { el.disabled = false; el.innerHTML = old; App.toast(e.message || String(e), { type: 'err', timeout: 12000 }); });
+  };
   App.actions.saveReports = function () {
     var mode = document.getElementById('rep-mode').value;
     var ch = (document.getElementById('rep-ch').value || '').trim();
@@ -2933,7 +2944,7 @@ var App = window.App = window.App || {};
     // integrations
     html += '<div class="section-title" style="margin-top:22px">Integrations</div><div class="grid-2">';
     html += '<div class="card int-card"><div class="int-head"><div class="int-logo" style="background:#4a154b">#</div><div style="flex:1"><b>Slack</b><div class="hint">Notifications, nudges and daily digests</div></div>' + (I.slack ? '<span class="status-tag on">Connected (' + (I.slack === 'bot' ? 'bot: DMs + channels' : 'webhook: one channel') + ')</span>' : '<span class="status-tag off">Not connected</span>') + '</div>' +
-      '<ul class="hint" style="padding-left:18px;margin:6px 0 10px"><li>DMs someone when they’re assigned a task or a step, @mentioned, nudged, or asked for help</li><li>Posts to the team channel when a task is blocked, finished, or posted as off track</li><li>8am daily DM: your overdue and due-soon tasks; daily team digest of overdue, blocked and stale tasks</li><li>Monday summary for exec</li></ul>' +
+      '<ul class="hint" style="padding-left:18px;margin:6px 0 10px"><li>DMs someone when they’re assigned a task or a step, @mentioned, nudged, or asked for help</li><li>Posts to the team channel when a task is blocked, finished, or posted as off track</li><li>Daily team check of overdue, blocked and stale tasks, and a Monday summary (exec chooses where they go)</li><li>Optional 8am DM with each person’s overdue and due-soon tasks</li></ul>' +
       (App.S.mode === 'live' && I.slack === 'bot' ? slackBotSettings(I, isExec) : '') +
       (App.S.mode === 'live' ? (I.slack ? '<button type="button" class="btn sm" data-act="slackTest">' + icon('send', 12) + 'Send a test message</button>' : '<div class="hint">An exec member needs to add a Slack token in Apps Script (see <b>tracker/README.md</b> → “Connect Slack”).</div>') : '<div class="hint">In demo mode, notifications appear as purple 💬 toasts showing what Slack would send. Deploy with Google Apps Script to turn them on (see <b>tracker/README.md</b>).</div>') + '</div>';
     html += '<div class="card int-card"><div class="int-head"><div class="int-logo" style="background:#1a73e8">G</div><div style="flex:1"><b>Google Drive &amp; Sheets</b><div class="hint">Data storage, sign-in and shared docs</div></div>' + (App.S.mode === 'live' ? '<span class="status-tag on">Connected</span>' : '<span class="status-tag off">Demo</span>') + '</div>' +
@@ -2943,6 +2954,13 @@ var App = window.App = window.App || {};
       html += '<div class="card int-card"><div class="int-head"><div class="int-logo" style="background:#c96442">C</div><div style="flex:1"><b>Claude</b><div class="hint">Add and update tasks by asking Claude</div></div>' + (I.claude ? '<span class="status-tag on">Connected</span>' : '<span class="status-tag off">Not set up</span>') + '</div>' +
         '<ul class="hint" style="padding-left:18px;margin:6px 0 10px"><li>With Google Drive connected in Claude, say things like “add the marketing posting calendar as tasks” or “mark Kailee’s Jan 27 post as in review”</li><li>Changes are made as you, with your permissions, and logged like any other edit</li><li>Claude sees a live summary of teams, people, projects and open tasks, so it uses the right names and skips duplicates</li></ul>' +
         (I.claude ? (I.claude.folderUrl ? '<a class="btn sm" target="_blank" rel="noopener" href="' + esc(App.safeUrl(I.claude.folderUrl)) + '">' + icon('folder', 12) + 'Claude inbox folder</a><div class="hint" style="margin-top:6px">Private to its owner. Share it as Editor with anyone whose Claude should be able to add tasks.</div>' : '<div class="hint">Ask an exec member to share the Claude inbox folder with you.</div>') : '<div class="hint">An exec member runs <b>setupClaudeBridge</b> once in the Apps Script editor (see tracker/README.md → “Adding tasks with Claude”).</div>') + '</div>';
+      if (isExec) {
+        var up = I.update || {};
+        html += '<div class="card int-card"><div class="int-head"><div class="int-logo" style="background:#24292f">' + icon('refresh', 16) + '</div><div style="flex:1"><b>Tracker updates</b><div class="hint">Get the latest version from GitHub</div></div>' + (up.sha ? '<span class="status-tag on">Version ' + esc(up.sha.slice(0, 7)) + '</span>' : '') + '</div>' +
+          '<ul class="hint" style="padding-left:18px;margin:6px 0 10px"><li>Pulls the newest code from the <b>' + esc(up.branch || 'main') + '</b> branch and updates the live tracker: no copying files or redeploying</li><li>The link stays the same; everyone just reloads</li>' + (up.at ? '<li>Last updated ' + esc(App.fmtDate(up.at.slice(0, 10))) + '</li>' : '') + '</ul>' +
+          '<button type="button" class="btn sm" data-act="updateTracker">' + icon('refresh', 12) + 'Update tracker</button>' +
+          '<div class="hint" style="margin-top:6px">First time: an exec turns on “Google Apps Script API” at script.google.com/home/usersettings.</div></div>';
+      }
     }
     html += '</div>';
 

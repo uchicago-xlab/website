@@ -231,6 +231,7 @@ People are matched to Slack by email. If someone's Slack email differs, they can
 | `CLAUDE_MODEL` | `claude-opus-5-5` | model the Slack bot uses |
 | `APP_URL` | – | the web app's `/exec` link. Set it so links in Slack, Claude results and "Copy link" work for everyone. |
 | `CLAUDE_FOLDER_ID` | set by `setupClaudeBridge` | the Drive folder Claude writes requests to |
+| `UPDATE_BRANCH` | `main` | the branch **Update tracker** pulls from. |
 | `SLACK_DAILY_DMS` | off | `on` sends each person an 8am DM of their tasks. Set it from Settings → Integrations. |
 | `SLACK_REPORTS_CHANNEL` | – | where the daily team check and weekly summary go: empty = team channels, `off`, or one channel ID. Set it from Settings → Integrations. |
 | `DIGEST_HOUR` | `8` | daily digest hour (Chicago time). Re-run `installTriggers` after changing it. |
@@ -253,6 +254,16 @@ Source files are in `tracker/`:
 - `tracker.css`
 
 `tracker/apps-script/Code.gs` is the server.
+
+### Updating the live tracker
+
+Merge changes to `main`, then an exec clicks **Settings → Integrations → Tracker updates → Update tracker** (or runs `updateFromGitHub` in the Apps Script editor). It downloads `apps-script/*` from one commit on `main`, replaces the project's code, makes a new version and points the live deployment (the one in `APP_URL`) at it. The link stays the same and nobody copies files.
+
+One-time setup: turn on **Google Apps Script API** at https://script.google.com/home/usersettings, set `APP_URL`, and run `updateFromGitHub` once in the editor to approve the two extra permissions (`script.projects`, `script.deployments`). If an update adds new permissions, run it from the editor once more to approve them. Reload the Apps Script editor after an update before editing there, or saving will put the old code back.
+
+Properties: `UPDATE_BRANCH` (default `main`), `UPDATE_REPO` (default `uchicago-xlab/website`). Don't use *Deploy → New deployment* for updates: it creates a new link.
+
+### Editing by hand
 
 After editing, rebuild the Apps Script bundle and push:
 
