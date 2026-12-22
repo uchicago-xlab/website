@@ -2853,9 +2853,34 @@ var App = window.App = window.App || {};
       '<div class="hint"><b>Adding tasks from Slack:</b> mention <b>@Tracker</b> in a message or its thread, or react <b>📥</b> to a message.</div>' +
       '<div class="hint"><b>Claude:</b> ' + (si.claude ? 'on. It writes the task draft and reads answers in the thread.' : 'off. The message text becomes the draft title; add <code>ANTHROPIC_API_KEY</code> in Apps Script to let Claude write drafts and read replies.') + '</div>' +
       (si.quietHours ? '<div class="hint"><b>Quiet hours:</b> no DMs ' + esc(si.quietHours) + ' (Chicago time).</div>' : '') +
-      (isExec ? '<div class="row" style="gap:6px;margin:8px 0 4px"><label class="field-label" for="wins-ch" style="margin:0;white-space:nowrap">“Done” posts channel</label><input id="wins-ch" class="input" style="max-width:170px;padding:5px 8px;font-size:13px" placeholder="C0123ABCD" value="' + esc(si.wins || '') + '"><button type="button" class="btn sm" data-act="saveWins">Save</button></div><div class="hint" style="margin-bottom:8px">A shared #wins channel for “✅ … finished …” posts. Leave empty to post them in each team’s channel.</div>' : (si.wins ? '<div class="hint"><b>Done posts</b> go to the shared wins channel.</div>' : '')) +
+      (isExec ? '<div class="row" style="gap:6px;margin:8px 0 4px"><label class="field-label" for="wins-ch" style="margin:0;white-space:nowrap">“Done” posts channel</label><input id="wins-ch" class="input" style="max-width:170px;padding:5px 8px;font-size:13px" placeholder="C0123ABCD" value="' + esc(si.wins || '') + '"><button type="button" class="btn sm" data-act="saveWins">Save</button></div><div class="hint" style="margin-bottom:8px">A shared #wins channel for “✅ … finished …” posts. Leave empty to post them in each team’s channel.</div>' +
+        reportsRow(si.reports || '') : (si.wins ? '<div class="hint"><b>Done posts</b> go to the shared wins channel.</div>' : '')) +
       '</div>';
   }
+  function reportsRow(r) {
+    var mode = r === 'off' ? 'off' : r ? 'one' : 'teams';
+    var opt = function (v, l) { return '<option value="' + v + '"' + (mode === v ? ' selected' : '') + '>' + l + '</option>'; };
+    return '<div class="row wrap-row" style="gap:6px;margin:8px 0 4px"><label class="field-label" for="rep-mode" style="margin:0;white-space:nowrap">Daily &amp; weekly reports</label>' +
+      '<select id="rep-mode" class="select" style="width:auto;padding:4px 8px;font-size:13px">' + opt('teams', 'Each team’s channel') + opt('one', 'One channel') + opt('off', 'Off') + '</select>' +
+      '<input id="rep-ch" class="input" style="max-width:150px;padding:5px 8px;font-size:13px' + (mode === 'one' ? '' : ';display:none') + '" placeholder="Channel ID (C…)" value="' + esc(mode === 'one' ? r : '') + '">' +
+      '<button type="button" class="btn sm" data-act="saveReports">Save</button></div>' +
+      '<div class="hint" style="margin-bottom:8px">The 8am team check (overdue, blocked, no owner, no check-in) and the Monday summary. “One channel” combines the teams into a single post. Personal 8am DMs are separate: each person chooses in their profile.</div>';
+  }
+  document.addEventListener('change', function (e) {
+    if (e.target && e.target.id === 'rep-mode') { var ch = document.getElementById('rep-ch'); if (ch) ch.style.display = e.target.value === 'one' ? '' : 'none'; }
+  });
+  App.actions.saveReports = function () {
+    var mode = document.getElementById('rep-mode').value;
+    var ch = (document.getElementById('rep-ch').value || '').trim();
+    if (mode === 'one' && !ch) { App.toast('Paste the channel ID (Slack: channel name → About → bottom).', { type: 'err' }); return; }
+    var v = mode === 'off' ? 'off' : mode === 'one' ? ch : '';
+    App.server('saveSlackSettings', { reportsChannel: v }).then(function (res) {
+      if (res && res.error) { App.toast(res.error, { type: 'err' }); return; }
+      if (res && res.integrations) App.S.integrations = res.integrations;
+      App.render();
+      App.toast(mode === 'off' ? 'Daily and weekly reports are off.' : mode === 'one' ? 'Reports will go to that channel. Type /invite @Tracker there if you haven’t.' : 'Reports will go to each team’s channel.');
+    }).catch(function (e) { App.toast(e.message || String(e), { type: 'err' }); });
+  };
   function saveExtras(list, msg) {
     App.server('saveSlackSettings', { extraChannels: list }).then(function (res) {
       if (res && res.error) { App.toast(res.error, { type: 'err' }); return; }

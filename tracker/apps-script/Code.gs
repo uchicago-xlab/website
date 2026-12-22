@@ -20,6 +20,8 @@
      SLACK_BOT_TOKEN    xoxb-... token of your Slack app (recommended: DMs + channels)
      SLACK_WEBHOOK_URL  alternative: one incoming webhook (everything goes to one channel)
      SLACK_WINS_CHANNEL channel ID for "task completed" posts (set in Settings); default: team channel
+     SLACK_REPORTS_CHANNEL daily team check + weekly summary: empty = team channels, "off", or one
+                        channel ID (set in Settings)
      SLACK_EXTRA_CHANNELS  shared channels (not one team's) where people can add tasks; set in Settings
      QUIET_HOURS        optional: hold Slack DMs during these Chicago hours, e.g. "22-8" (off by default)
      ANTHROPIC_API_KEY  lets the Slack bot use Claude to write task drafts and read thread replies
@@ -518,6 +520,9 @@ function dailyDigest() {
       if (parts.length) slackDM_(p, '☀️ Good morning ' + slackEscape_(p.name.split(' ')[0]) + '! Here’s your tracker update.\n\n' + parts.join('\n\n') + '\n\n<' + appUrl_() + '|Open My work>');
     });
   }
+  var reports = reportsChannel_();
+  if (reports === 'off') return;
+  var combined = [];
   state.teams.filter(function (t) { return !t.deleted; }).forEach(function (team) {
     var d = TrackerCore.teamDigest(state, team.id, today);
     var parts = [];
@@ -527,15 +532,26 @@ function dailyDigest() {
     if (d.unowned.length) parts.push('*No owner yet (' + d.unowned.length + ')*\n' + d.unowned.map(line).join('\n'));
     if (d.stale.length) parts.push('*No check-in in ' + TrackerCore.STALE_DAYS + '+ days (' + d.stale.length + ')*\n' + d.stale.map(line).join('\n'));
     if (!parts.length) return;
+    if (reports) { combined.push('*' + slackEscape_(team.name) + '*\n' + parts.join('\n')); return; }
     var text = '📋 *' + slackEscape_(team.name) + ' daily check*\n\n' + parts.join('\n\n');
     if (cfg.token && team.slackChannel) slackApi_('chat.postMessage', { channel: team.slackChannel, text: text, unfurl_links: false });
     else if (cfg.webhook) slackWebhook_(text);
   });
+  if (reports && combined.length) {
+    var all = '📋 *Daily check*\n\n' + combined.join('\n\n');
+    if (cfg.token) slackApi_('chat.postMessage', { channel: reports, text: all, unfurl_links: false });
+    else slackWebhook_(all);
+  }
 }
+// Where the daily team check and the weekly summary go: '' = each team's channel (weekly: exec's),
+// 'off' = not posted, or one channel ID for all of them. Set in Settings -> Integrations.
+function reportsChannel_() { return (PROPS.getProperty('SLACK_REPORTS_CHANNEL') || '').trim(); }
 
 function weeklySummary() {
   var cfg = slackCfg_();
   if (!cfg) return;
+  var reports = reportsChannel_();
+  if (reports === 'off') return;
   var state = readAll_();
   var rows = state.teams.filter(function (t) { return !t.deleted; }).map(function (team) {
     var d = TrackerCore.teamDigest(state, team.id);
@@ -543,7 +559,8 @@ function weeklySummary() {
   });
   var text = '🗓️ *Weekly tracker summary*\n' + rows.join('\n') + '\n<' + appUrl_() + '|Open the dashboard>';
   var exec = TrackerCore.team(state, 'exec');
-  if (cfg.token && exec && exec.slackChannel) slackApi_('chat.postMessage', { channel: exec.slackChannel, text: text, unfurl_links: false });
+  if (cfg.token && reports) slackApi_('chat.postMessage', { channel: reports, text: text, unfurl_links: false });
+  else if (cfg.token && exec && exec.slackChannel) slackApi_('chat.postMessage', { channel: exec.slackChannel, text: text, unfurl_links: false });
   else if (cfg.webhook) slackWebhook_(text);
 }
 
@@ -1095,7 +1112,7 @@ function serverTime_() { return new Date(Date.now() - 30000).toISOString(); }
 function integrations_(me) {
   var cfg = slackCfg_();
   var out = { slack: cfg ? (cfg.token ? 'bot' : 'webhook') : '', drive: true, driveRootUrl: '', sheetUrl: '' };
-  out.slackInfo = { wins: PROPS.getProperty('SLACK_WINS_CHANNEL') || '', claude: !!PROPS.getProperty('ANTHROPIC_API_KEY'), quietHours: PROPS.getProperty('QUIET_HOURS') || '', extraChannels: slackExtraChannels_() };
+  out.slackInfo = { wins: PROPS.getProperty('SLACK_WINS_CHANNEL') || '', claude: !!PROPS.getProperty('ANTHROPIC_API_KEY'), quietHours: PROPS.getProperty('QUIET_HOURS') || '', extraChannels: slackExtraChannels_(), reports: reportsChannel_() };
   out.feedback = { email: !!PROPS.getProperty('FEEDBACK_EMAIL'), slack: !!cfg, github: !!(PROPS.getProperty('GITHUB_TOKEN') && PROPS.getProperty('GITHUB_REPO')) };
   var folderId = PROPS.getProperty('DRIVE_FOLDER_ID');
   if (folderId) out.driveRootUrl = 'https://drive.google.com/drive/folders/' + folderId;
