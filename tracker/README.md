@@ -261,6 +261,17 @@ Merge changes to `main`, then an exec clicks **Settings → Integrations → Tra
 
 One-time setup: turn on **Google Apps Script API** at https://script.google.com/home/usersettings, set `APP_URL`, and run `updateFromGitHub` once in the editor to approve the two extra permissions (`script.projects`, `script.deployments`). If an update adds new permissions, run it from the editor once more to approve them. Reload the Apps Script editor after an update before editing there, or saving will put the old code back.
 
+If the update says the script's **Google Cloud project** doesn't have the Apps Script API on, the script is still on Google's hidden default project, which can't turn it on. Link it to a project you own (about 10 minutes, all in the browser):
+
+1. At https://console.cloud.google.com, signed in with your UChicago account, create a project (e.g. "AI Safety Tracker").
+2. *APIs & Services → Library → Apps Script API → Enable.*
+3. *Google Auth Platform* (or *OAuth consent screen*) → *Get started*: app name "AI Safety Tracker", your email, Audience **Internal**, then create.
+4. Copy the **project number** from the project's dashboard.
+5. In Apps Script: *Project Settings → Google Cloud Platform (GCP) Project → Change project*, paste the number, *Set project*.
+6. Run `updateFromGitHub` again and approve the permissions.
+
+If UChicago doesn't let you create Cloud projects, ask IT, or keep updating by hand (below).
+
 Properties: `UPDATE_BRANCH` (default `main`), `UPDATE_REPO` (default `uchicago-xlab/website`). Don't use *Deploy → New deployment* for updates: it creates a new link.
 
 ### Editing by hand

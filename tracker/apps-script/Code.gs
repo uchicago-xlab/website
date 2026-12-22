@@ -1082,7 +1082,10 @@ function runUpdate_() {
       var out = JSON.parse(resp.getContentText() || '{}');
       if (resp.getResponseCode() >= 300) {
         var msg = (out.error && out.error.message) || ('HTTP ' + resp.getResponseCode());
-        if (/has not been used|is disabled|SERVICE_DISABLED|User has not enabled/i.test(msg)) msg = 'Turn on “Google Apps Script API” at https://script.google.com/home/usersettings, then try again.';
+        // Two different switches: the person's (script.google.com/home/usersettings) and the
+        // Google Cloud project's. Hidden default projects can't turn theirs on; see README.
+        if (/User has not enabled/i.test(msg)) msg = 'Turn on “Google Apps Script API” at https://script.google.com/home/usersettings, then try again.';
+        else if (/has not been used in project|SERVICE_DISABLED|is disabled/i.test(msg)) msg = 'This script’s Google Cloud project doesn’t have the Apps Script API turned on. Link the script to your own Cloud project with the API enabled (tracker/README.md → “Updating the live tracker”). Google said: ' + msg;
         throw new Error(msg);
       }
       return out;
