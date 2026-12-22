@@ -686,7 +686,8 @@
       '<div class="hint"><b>Claude:</b> ' + (si.claude ? 'on. It writes the task draft and reads answers in the thread.' : 'off. The message text becomes the draft title; add <code>ANTHROPIC_API_KEY</code> in Apps Script to let Claude write drafts and read replies.') + '</div>' +
       (si.quietHours ? '<div class="hint"><b>Quiet hours:</b> no DMs ' + esc(si.quietHours) + ' (Chicago time).</div>' : '') +
       (isExec ? '<div class="row" style="gap:6px;margin:8px 0 4px"><label class="field-label" for="wins-ch" style="margin:0;white-space:nowrap">“Done” posts channel</label><input id="wins-ch" class="input" style="max-width:170px;padding:5px 8px;font-size:13px" placeholder="C0123ABCD" value="' + esc(si.wins || '') + '"><button type="button" class="btn sm" data-act="saveWins">Save</button></div><div class="hint" style="margin-bottom:8px">A shared #wins channel for “✅ … finished …” posts. Leave empty to post them in each team’s channel.</div>' +
-        reportsRow(si.reports || '') : (si.wins ? '<div class="hint"><b>Done posts</b> go to the shared wins channel.</div>' : '')) +
+        reportsRow(si.reports || '') +
+        '<label class="row" style="gap:6px;margin:4px 0;font-size:13px;cursor:pointer"><input type="checkbox" id="daily-dms"' + (si.dailyDms ? ' checked' : '') + ' style="margin:0"> <b>Personal 8am DMs</b> <span class="muted">each person’s overdue and due-soon tasks</span></label>' : (si.wins ? '<div class="hint"><b>Done posts</b> go to the shared wins channel.</div>' : '')) +
       '</div>';
   }
   function reportsRow(r) {
@@ -699,6 +700,14 @@
       '<div class="hint" style="margin-bottom:8px">The 8am team check (overdue, blocked, no owner, no check-in) and the Monday summary. “One channel” combines the teams into a single post. Personal 8am DMs are separate: each person chooses in their profile.</div>';
   }
   document.addEventListener('change', function (e) {
+    if (e.target && e.target.id === 'daily-dms') {
+      var on = e.target.checked;
+      App.server('saveSlackSettings', { dailyDms: on }).then(function (res) {
+        if (res && res.error) { App.toast(res.error, { type: 'err' }); return; }
+        if (res && res.integrations) App.S.integrations = res.integrations;
+        App.toast(on ? 'Everyone gets an 8am DM of their tasks (unless they turn Slack off).' : 'Personal 8am DMs are off.');
+      }).catch(function (err) { e.target.checked = !on; App.toast(err.message || String(err), { type: 'err' }); });
+    }
     if (e.target && e.target.id === 'rep-mode') { var ch = document.getElementById('rep-ch'); if (ch) ch.style.display = e.target.value === 'one' ? '' : 'none'; }
   });
   App.actions.saveReports = function () {

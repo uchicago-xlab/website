@@ -20,6 +20,7 @@
      SLACK_BOT_TOKEN    xoxb-... token of your Slack app (recommended: DMs + channels)
      SLACK_WEBHOOK_URL  alternative: one incoming webhook (everything goes to one channel)
      SLACK_WINS_CHANNEL channel ID for "task completed" posts (set in Settings); default: team channel
+     SLACK_DAILY_DMS    "on" to send each person an 8am DM of their tasks (off by default; set in Settings)
      SLACK_REPORTS_CHANNEL daily team check + weekly summary: empty = team channels, "off", or one
                         channel ID (set in Settings)
      SLACK_EXTRA_CHANNELS  shared channels (not one team's) where people can add tasks; set in Settings
@@ -507,7 +508,7 @@ function dailyDigest() {
     var owner = TrackerCore.person(state, t.owner);
     return '• <' + taskLink_(t.id) + '|' + slackEscape_(t.title) + '>' + (t.dueDate ? ' (due ' + t.dueDate + ')' : '') + (owner ? ' · ' + slackEscape_(owner.name) : '');
   }
-  if (cfg.token) {
+  if (cfg.token && PROPS.getProperty('SLACK_DAILY_DMS') === 'on') { // personal 8am DMs: off unless an exec turns them on
     TrackerCore.activePeople(state).forEach(function (p) {
       if (p.slackNotify === 'off') return;
       var d = TrackerCore.personDigest(state, p.id, today);
@@ -1112,7 +1113,7 @@ function serverTime_() { return new Date(Date.now() - 30000).toISOString(); }
 function integrations_(me) {
   var cfg = slackCfg_();
   var out = { slack: cfg ? (cfg.token ? 'bot' : 'webhook') : '', drive: true, driveRootUrl: '', sheetUrl: '' };
-  out.slackInfo = { wins: PROPS.getProperty('SLACK_WINS_CHANNEL') || '', claude: !!PROPS.getProperty('ANTHROPIC_API_KEY'), quietHours: PROPS.getProperty('QUIET_HOURS') || '', extraChannels: slackExtraChannels_(), reports: reportsChannel_() };
+  out.slackInfo = { wins: PROPS.getProperty('SLACK_WINS_CHANNEL') || '', claude: !!PROPS.getProperty('ANTHROPIC_API_KEY'), quietHours: PROPS.getProperty('QUIET_HOURS') || '', extraChannels: slackExtraChannels_(), reports: reportsChannel_(), dailyDms: PROPS.getProperty('SLACK_DAILY_DMS') === 'on' };
   out.feedback = { email: !!PROPS.getProperty('FEEDBACK_EMAIL'), slack: !!cfg, github: !!(PROPS.getProperty('GITHUB_TOKEN') && PROPS.getProperty('GITHUB_REPO')) };
   var folderId = PROPS.getProperty('DRIVE_FOLDER_ID');
   if (folderId) out.driveRootUrl = 'https://drive.google.com/drive/folders/' + folderId;
