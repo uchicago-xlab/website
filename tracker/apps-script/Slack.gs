@@ -224,6 +224,13 @@ function captureFromSlack_() {
     if (!TrackerCore.team(state, x.team) || watched.some(function (w) { return w.slackChannel === x.channel; })) return;
     watched.push({ id: x.team, name: x.label || x.channel, slackChannel: x.channel, isTeam: false });
   });
+  // "@Tracker report" also works in every other team channel and in the reports channel (reports only, no task drafts)
+  var seenCh = function (c) { return watched.some(function (w) { return w.slackChannel === c; }); };
+  state.teams.forEach(function (t) {
+    if (!t.deleted && t.slackChannel && !seenCh(t.slackChannel)) watched.push({ id: t.id, name: t.name, slackChannel: t.slackChannel, isTeam: true, reportOnly: true });
+  });
+  var rc = reportsChannel_();
+  if (/^[CG]/.test(rc) && !seenCh(rc)) watched.push({ id: null, name: 'reports', slackChannel: rc, isTeam: false, reportOnly: true });
   var pendingSh = auxSheet_(SLACK_PENDING, PENDING_HEAD);
   var pending = readRows_(pendingSh, PENDING_HEAD);
   var open = pending.filter(function (p) { return p.status === 'pending'; });
@@ -236,7 +243,7 @@ function captureFromSlack_() {
   watched.forEach(function (team) {
     var ch = team.slackChannel;
     var res = slackApiGet_('conversations.history', { channel: ch, oldest: String(Math.floor(nowS - 86400)), limit: 100 });
-    if (!res || !res.ok) { console.warn('Slack history for ' + team.name + ' failed: ' + (res && res.error) + (res && res.error === 'not_in_channel' ? ' (type /invite @Tracker in the channel)' : '')); return; }
+    if (!res || !res.ok) { if (team.reportOnly && res && res.error === 'not_in_channel') return; console.warn('Slack history for ' + team.name + ' failed: ' + (res && res.error) + (res && res.error === 'not_in_channel' ? ' (type /invite @Tracker in the channel)' : '')); return; }
     var cursorKey = 'SLACK_CURSOR_' + ch;
     var msgs = (res.messages || []).slice().sort(function (a, b) { return Number(a.ts) - Number(b.ts); });
     // everything up to the start of the previous run has been looked at; first run: start from now
@@ -246,10 +253,17 @@ function captureFromSlack_() {
     msgs.forEach(function (m) {
       if (handled >= MAX_NEW_MESSAGES_PER_RUN) return;
       if (m.subtype || m.bot_id || (botId && m.user === botId) || !m.text || known[ch + '|' + m.ts]) return;
+      // 0. "@Tracker report" -> a status report in the thread
+      var mentionedNow = !!mentionTag && Number(m.ts) > Number(cursor) && m.text.indexOf(mentionTag) !== -1;
+      if (mentionedNow && reportCommand_(state, m.text, mentionTag)) {
+        handled++;
+        postReport_(state, team, ch, m.ts, reportCommand_(state, m.text, mentionTag), m.ts);
+        return;
+      }
       // 1. someone reacted 📥 (inbox tray) to the message
-      var tray = (m.reactions || []).some(function (r) { return r.name === 'inbox_tray'; });
+      var tray = !team.reportOnly && (m.reactions || []).some(function (r) { return r.name === 'inbox_tray'; });
       // 2. a new message that @mentions the bot
-      var mentioned = !!mentionTag && Number(m.ts) > Number(cursor) && m.text.indexOf(mentionTag) !== -1;
+      var mentioned = !team.reportOnly && mentionedNow;
       // 3. a new reply in the message's thread that @mentions the bot ("@Tracker add this")
       var context = [];
       var threadAsk = false;
@@ -257,7 +271,11 @@ function captureFromSlack_() {
         threadChecks++;
         var rep = slackApiGet_('conversations.replies', { channel: ch, ts: m.ts, limit: 100 });
         var replies = rep && rep.ok ? (rep.messages || []).filter(function (x) { return x.ts !== m.ts && !x.bot_id && x.user !== botId && !x.subtype; }) : [];
-        threadAsk = replies.some(function (x) { return Number(x.ts) > Number(cursor) && String(x.text || '').indexOf(mentionTag) !== -1; });
+        var asks = replies.filter(function (x) { return Number(x.ts) > Number(cursor) && String(x.text || '').indexOf(mentionTag) !== -1; });
+        var lastAsk = asks[asks.length - 1];
+        var cmd = lastAsk && reportCommand_(state, lastAsk.text, mentionTag);
+        if (cmd) { handled++; postReport_(state, team, ch, m.ts, cmd, lastAsk.ts); return; }
+        threadAsk = !team.reportOnly && asks.length > 0;
         if (threadAsk) context = replies;
       }
       if (!tray && !mentioned && !threadAsk) return;
@@ -509,6 +527,53 @@ function claudeJson_(system, userText, schema) {
 }
 
 /* ---------- settings from the app (exec only) ---------- */
+/* ---------- "@Tracker report" ---------- */
+// Returns {teams: [ids] | null (= the channel's own team, or all teams)} when the message is just a
+// report request ("@Tracker report", "status", "summary", optionally a team name or "all"), else null.
+function reportCommand_(state, text, mentionTag) {
+  var t = String(text || '').split(mentionTag).join(' ').replace(/<[^>]*>/g, ' ').replace(/[.!?]+$/, '').replace(/\s+/g, ' ').trim().toLowerCase();
+  var m = /^(?:please |can i get |can you give me |give me |send |show |post )?(?:a |the |me )?(status report|weekly report|daily report|report|status|summary)(?: (?:for|on|of))?(?: (.*))?$/.exec(t);
+  if (!m) return null;
+  var rest = String(m[2] || '').replace(/^#/, '').replace(/^the /, '').replace(/ (team|channel)$/, '').replace(/ please$/, '').trim();
+  if (!rest) return { teams: null };
+  if (/^(all|everything|all teams|everyone|every team)$/.test(rest)) return { teams: state.teams.filter(function (x) { return !x.deleted; }).map(function (x) { return x.id; }) };
+  var team = state.teams.filter(function (x) { return !x.deleted && (x.id === rest || x.name.toLowerCase() === rest); })[0];
+  return team ? { teams: [team.id] } : null;
+}
+function postReport_(state, team, channel, threadTs, cmd, askTs) {
+  // answer each request once, even if Slack shows it again in the next run
+  var cache = CacheService.getScriptCache(), key = 'report:' + channel + ':' + (askTs || threadTs);
+  if (cache.get(key)) return;
+  cache.put(key, '1', 21600);
+  var ids = cmd.teams || (team.isTeam && team.id ? [team.id] : state.teams.filter(function (x) { return !x.deleted; }).map(function (x) { return x.id; }));
+  slackApi_('chat.postMessage', { channel: channel, thread_ts: threadTs, text: reportText_(state, ids), unfurl_links: false });
+}
+function reportText_(state, teamIds) {
+  var today = TrackerCore.todayKey();
+  var weekOut = TrackerCore.addDays(today, 7);
+  var line = function (t) {
+    var owner = TrackerCore.person(state, t.owner);
+    return '• <' + taskLink_(t.id) + '|' + slackEscape_(t.title) + '>' + (owner ? ' · ' + slackEscape_(owner.name) : '') + (t.dueDate ? ' · due ' + fmtSlackDate_(t.dueDate) : '');
+  };
+  var list = function (label, tasks) {
+    if (!tasks.length) return '';
+    var shown = tasks.slice(0, 8).map(line).join('\n');
+    return '*' + label + ' (' + tasks.length + ')*\n' + shown + (tasks.length > 8 ? '\n_…and ' + (tasks.length - 8) + ' more_' : '');
+  };
+  var blocks = teamIds.map(function (id) {
+    var tm = TrackerCore.team(state, id);
+    if (!tm) return '';
+    var d = TrackerCore.teamDigest(state, id, today);
+    var soon = d.open.filter(function (t) { return t.dueDate && t.dueDate >= today && t.dueDate <= weekOut; })
+      .sort(function (a, b) { return a.dueDate < b.dueDate ? -1 : 1; });
+    var parts = [list('Overdue', d.overdue), list('Blocked', d.blocked), list('Waiting on help', d.help), list('Due in the next 7 days', soon), list('No owner', d.unowned), list('No check-in in ' + TrackerCore.STALE_DAYS + '+ days', d.stale)].filter(Boolean);
+    var head = '*' + slackEscape_(tm.name) + '*: ' + d.open.length + ' open · ' + d.doneThisWeek.length + ' done in the last 7 days';
+    if (teamIds.length > 1 && !parts.length) return head + ' · all clear';
+    return head + '\n' + (parts.length ? parts.join('\n') : 'All clear: nothing overdue, blocked, waiting on help or due this week.');
+  }).filter(Boolean);
+  return '*Tracker report*\n\n' + blocks.join('\n\n') + '\n\n<' + appUrl_() + '|Open the tracker>';
+}
+
 function slackExtraChannels_() {
   var list = parse_(PROPS.getProperty('SLACK_EXTRA_CHANNELS'));
   return Array.isArray(list) ? list : [];
