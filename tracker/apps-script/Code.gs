@@ -1024,6 +1024,7 @@ var UPDATE_FILES = [
 ];
 function updateFromGitHub() {
   var r = runUpdate_();
+  if (r.error) throw new Error(r.error);
   console.log(r.message);
   return r.message;
 }
@@ -1044,22 +1045,34 @@ function runUpdate_() {
     var branch = updateBranch_();
     var depId = (/\/s\/([A-Za-z0-9_-]+)\/exec/.exec(appUrl_()) || [])[1];
     if (!depId) return { error: 'Set the APP_URL script property to the tracker’s /exec link first (Deploy → Manage deployments → copy the web app URL).' };
-    // pin to one commit so all files match
+    // Pin to one commit so all files match. GitHub's API often rate-limits Google's shared
+    // servers, so if it says no, download from the branch and name the version by its contents.
     var ghHeaders = { Accept: 'application/vnd.github+json' };
     if (PROPS.getProperty('GITHUB_TOKEN')) ghHeaders.Authorization = 'Bearer ' + PROPS.getProperty('GITHUB_TOKEN');
-    var c = UrlFetchApp.fetch('https://api.github.com/repos/' + repo + '/commits/' + encodeURIComponent(branch), { headers: ghHeaders, muteHttpExceptions: true });
-    if (c.getResponseCode() !== 200) return { error: 'Couldn’t reach GitHub (' + c.getResponseCode() + '). Try again in a few minutes.' };
-    var commit = JSON.parse(c.getContentText());
-    var sha = commit.sha;
-    if (sha === PROPS.getProperty('DEPLOYED_SHA')) return { ok: true, upToDate: true, message: 'Already up to date (' + sha.slice(0, 7) + ').', info: updateInfo_() };
+    var ref = branch, sha = '', note = '';
+    try {
+      var c = UrlFetchApp.fetch('https://api.github.com/repos/' + repo + '/commits/' + encodeURIComponent(branch), { headers: ghHeaders, muteHttpExceptions: true });
+      if (c.getResponseCode() === 200) {
+        var commit = JSON.parse(c.getContentText());
+        sha = commit.sha; ref = sha;
+        note = (commit.commit && commit.commit.message || '').split('\n')[0].slice(0, 80);
+      }
+    } catch (e) { /* fall back to the branch */ }
     var files = [];
     for (var i = 0; i < UPDATE_FILES.length; i++) {
       var f = UPDATE_FILES[i];
-      var res = UrlFetchApp.fetch('https://raw.githubusercontent.com/' + repo + '/' + sha + '/tracker/apps-script/' + f.path, { muteHttpExceptions: true });
+      var url = 'https://raw.githubusercontent.com/' + repo + '/' + ref + '/tracker/apps-script/' + f.path + (sha ? '' : '?t=' + Date.now());
+      var res = UrlFetchApp.fetch(url, { muteHttpExceptions: true });
       var src = res.getContentText();
-      if (res.getResponseCode() !== 200 || src.indexOf(f.must) === -1) return { error: 'Couldn’t download ' + f.path + ' from GitHub, so nothing was changed.' };
+      if (res.getResponseCode() !== 200 || src.indexOf(f.must) === -1) return { error: 'Couldn’t download ' + f.path + ' from GitHub (' + res.getResponseCode() + '), so nothing was changed. Try again in a few minutes.' };
       files.push({ name: f.name, type: f.type, source: src });
     }
+    if (!sha) {
+      var digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_1, files.map(function (x) { return x.source; }).join('\u0000'), Utilities.Charset.UTF_8);
+      sha = 'c' + digest.map(function (b) { return ('0' + (b & 255).toString(16)).slice(-2); }).join('');
+      note = 'latest on ' + branch;
+    }
+    if (sha === PROPS.getProperty('DEPLOYED_SHA')) return { ok: true, upToDate: true, message: 'Already up to date (' + sha.slice(0, 7) + ').', info: updateInfo_() };
     var scriptId = ScriptApp.getScriptId();
     var api = function (method, path, body) {
       var resp = UrlFetchApp.fetch('https://script.googleapis.com/v1/projects/' + scriptId + path, {
@@ -1075,7 +1088,6 @@ function runUpdate_() {
       return out;
     };
     var short = sha.slice(0, 7);
-    var note = (commit.commit && commit.commit.message || '').split('\n')[0].slice(0, 80);
     try {
       api('put', '/content', { files: files });
       var v = api('post', '/versions', { description: 'GitHub ' + short + ': ' + note });
