@@ -208,7 +208,7 @@
     App.go(routeHash(r));
   };
   App.taskUrl = function (id) {
-    if (S.mode === 'live' && S.appUrl) return S.appUrl + '?task=' + encodeURIComponent(id);
+    if (S.mode === 'live' && S.appUrl) return S.appUrl + '#task=' + encodeURIComponent(id); // see taskLink_ in Code.gs
     return location.href.split('#')[0] + '#/home?task=' + encodeURIComponent(id);
   };
   window.addEventListener('hashchange', function () {
@@ -766,7 +766,9 @@
       if (!me) { joinScreen(b.email); return; }
       S.meId = me.id;
       google.script.url.getLocation(function (loc) {
-        var task = loc && loc.parameter && loc.parameter.task;
+        // task links look like ".../exec#task=t_123" (older ones used "?task=")
+        var fromHash = /(?:^|[&?#])task=([^&]+)/.exec((loc && loc.hash) || '');
+        var task = (fromHash && decodeURIComponent(fromHash[1])) || (loc && loc.parameter && loc.parameter.task);
         if (task && !location.hash) location.hash = '#/home?task=' + encodeURIComponent(task);
         start();
       });

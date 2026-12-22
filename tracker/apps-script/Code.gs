@@ -271,7 +271,9 @@ function slackCfg_() {
   return null;
 }
 function slackEscape_(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
-function taskLink_(taskId) { return appUrl_() + (taskId ? '?task=' + encodeURIComponent(taskId) : ''); }
+// "#task=" rather than "?task=": Google's front door rejects web-app links with a query string
+// ("Sorry, unable to open the file at this time"), while the part after # never reaches it.
+function taskLink_(taskId) { return appUrl_() + (taskId ? '#task=' + encodeURIComponent(taskId) : ''); }
 
 function notify_(state, events) {
   var cfg = slackCfg_();
@@ -771,7 +773,7 @@ function runClaudeAction_(state, me, rq, notify) {
     out.createdProject = String(name).trim();
     return { id: id, team: teamId };
   }
-  var taskUrl = function (id) { return appUrl_() ? appUrl_() + '?task=' + encodeURIComponent(id) : ''; };
+  var taskUrl = function (id) { return appUrl_() ? taskLink_(id) : ''; };
 
   switch (rq.action) {
     case 'createTask': {
