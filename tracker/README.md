@@ -203,6 +203,8 @@ What gets sent:
 - **✅** adds the task, created as the person who reacted, with their permissions, a link to the Slack thread and the original message in the notes. **❌** deletes the draft. Untouched drafts disappear after 3 days.
 - Claude only sees messages someone asked the bot about, their thread replies, and the roster's names and titles (no emails). Requests use `claude-opus-5-5` at low effort, with server-side refusal fallbacks enabled. Set `CLAUDE_MODEL` to use a different model.
 
+**Reports on demand.** Type `@Tracker report` (or `status`, `summary`) in any team channel the bot is in, even one where adding tasks is off. The bot replies in a thread with that team's overdue, blocked, waiting-on-help, due-in-7-days, no-owner and no-check-in tasks, with links. In a shared channel, or in the reports channel set in Settings, it reports on every team. `@Tracker report marketing` or `@Tracker report all` picks the teams anywhere. It also works as a thread reply. Reports never call Claude and never create drafts. Longer messages that start with "report" ("@Tracker report the budget to SGFC by Friday") are treated as tasks.
+
 A worker checks Slack every minute (`slackWorker`, installed by `installTriggers`), so expect up to a minute's delay. Adding the 4 history and reaction permissions to an existing app: paste the updated manifest under *App Manifest*, then click **Reinstall to Workspace**. The token stays the same.
 
 People are matched to Slack by email. If someone's Slack email differs, they can add their Slack member ID in their profile. Prefer something simpler? Set `SLACK_WEBHOOK_URL` (an [incoming webhook](https://api.slack.com/messaging/webhooks)) instead of the bot token, and everything goes to one channel with names in the text.
